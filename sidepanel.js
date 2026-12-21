@@ -12,6 +12,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // rarely advertises its image models (and some chat models render images).
     const IMAGE_MODEL_SUGGESTIONS = {
         openai: [
+            'gpt-image-2',
             'gpt-image-1',
             'gpt-image-1-mini',
             'dall-e-3',
