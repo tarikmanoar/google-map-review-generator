@@ -47,14 +47,65 @@ document.addEventListener('DOMContentLoaded', async () => {
         { label: 'Polished', hint: 'Write a well-structured, carefully worded review with clean grammar throughout.' }
     ];
 
-    // Each generated image gets a different subject so a batch reads as a set
-    // rather than four attempts at the same photo.
+    // Images after the first get a different subject so a batch reads as a set
+    // rather than four attempts at the same photo. These are the fallback; the
+    // model's own place-specific shot list is used when it returned one.
     const SHOT_VARIATIONS = [
-        'Wide establishing shot showing the venue and its surroundings.',
-        'Close-up detail shot of the signature offering or centrepiece.',
-        'Interior shot capturing the seating, lighting and atmosphere.',
-        'Candid shot from a visitor\'s eye level, slightly off-centre framing.'
+        'Wide establishing shot showing the venue and its surroundings',
+        'Close-up detail shot of the signature offering or centrepiece',
+        'Interior shot capturing the seating, lighting and atmosphere',
+        'Candid shot from a visitor\'s eye level, slightly off-centre framing'
     ];
+
+    // What each persona notices. The persona changes what a review is about,
+    // not just its tone, so it is spelled out rather than left to the label.
+    const PERSONA_FOCUS = {
+        'Local Guide': 'practical detail a local would share: what is worth ordering or doing, value for money, how busy it gets and when, parking or access, and one tip a regular would give',
+        'Food Critic': 'the food and drink themselves: flavour, texture, temperature, portion, presentation and consistency, judged against the price; service only where it shaped the meal',
+        Traveler: 'an out-of-towner\'s view: how easy it was to find and reach, what feels distinctive to this area, whether it is worth the detour, and what a first-time visitor should know',
+        'Family Visitor': 'how it works for a family or group: space and seating, child-friendly options, cleanliness and restrooms, staff patience, noise and safety',
+        'Business Visitor': 'reliability and efficiency: speed and accuracy of service, quiet seating, comfort for working or meeting, connectivity where relevant, and professionalism'
+    };
+
+    // Star anchors keep the rating and the text telling the same story, and
+    // match the labels on the Review Type dropdown.
+    const SENTIMENT_GUIDE = {
+        Positive: {
+            stars: '5 (4 only if the notes mention a real drawback)',
+            brief: 'a genuinely good visit. Warm and specific, never gushing; one small honest caveat is fine if the facts support it'
+        },
+        Average: {
+            stars: '3',
+            brief: 'a mixed visit. Clear about what worked and what did not, in roughly equal measure; fair and calm, not grumpy'
+        },
+        Negative: {
+            stars: '1 (2 if some part was genuinely fine)',
+            brief: 'a disappointing visit. Calm, specific and fair: what went wrong and how it affected the visit, crediting anything that was fine. No insults, no exaggeration, and no claims of illegal, unhygienic or unsafe practice unless the visitor\'s notes state them'
+        },
+        Funny: {
+            stars: '4 or 5, unless the notes describe a bad visit',
+            brief: 'a witty, good-natured review: a wry observation, gentle exaggeration or a punchline, while still telling the next visitor something useful. Never mock staff or other customers'
+        }
+    };
+
+    const LENGTH_GUIDE = {
+        short: '1-2 sentences, about 15-35 words',
+        medium: '3-4 sentences, about 45-80 words',
+        long: '5-7 sentences, about 90-150 words'
+    };
+
+    // Lives in chrome.storage (the service worker reads it too). See background.js.
+    const KEEP_PANEL_KEY = 'keepPanelOnAllTabs';
+    const FLOW_DEFAULT_CHARACTER = '@me';
+    // Flow (Omni) renders up to 12 s. The other tools each cap lower or pick
+    // from fixed lengths (Veo 8 s, Kling and Runway 5 or 10 s), so they get
+    // their own list, and each target remembers its own pick.
+    const VIDEO_DURATION_CHOICES = {
+        flow: [['12', '12 seconds (Flow maximum)'], ['10', '10 seconds']],
+        generic: [['8', '8 seconds (Veo maximum)'], ['5', '5 seconds'], ['10', '10 seconds'], ['12', '12 seconds']]
+    };
+    const DEFAULT_VIDEO_DURATIONS = { flow: '12', generic: '8' };
+    const PLACE_PHOTO_CACHE_LIMIT = 12;
 
     const providerSelect = document.getElementById('provider');
     const apiKeyInput = document.getElementById('apiKey');
@@ -147,8 +198,34 @@ document.addEventListener('DOMContentLoaded', async () => {
     const videoPromptOutput = document.getElementById('videoPromptOutput');
     const copyVideoPromptBtn = document.getElementById('copyVideoPromptBtn');
     const rebuildVideoPromptBtn = document.getElementById('rebuildVideoPromptBtn');
+    const videoSettingsNote = document.getElementById('videoSettingsNote');
+    const characterStillContainer = document.getElementById('characterStillContainer');
+    const characterStillOutput = document.getElementById('characterStillOutput');
+    const copyCharacterStillBtn = document.getElementById('copyCharacterStillBtn');
+    const videoTargetSelect = document.getElementById('videoTarget');
+    const videoDurationSelect = document.getElementById('videoDuration');
+    const videoAspectSelect = document.getElementById('videoAspect');
+    const flowCharacterInput = document.getElementById('flowCharacter');
+    const flowCharacterGroup = document.getElementById('flowCharacterGroup');
+    const videoDialogueInput = document.getElementById('videoDialogue');
+    const videoDialogueLabel = document.getElementById('videoDialogueLabel');
+    const copyImagePromptBtn = document.getElementById('copyImagePromptBtn');
+    const apiSettingsAccordion = document.getElementById('apiSettingsAccordion');
 
     let currentPlaceInfo = null;
+    // The place the on-screen results were written for. Usually the same as
+    // currentPlaceInfo, but a history entry can load results for another place.
+    let resultsPlaceInfo = null;
+    // The model's visual brief for the on-screen results: signature detail,
+    // setting, extra shots and a spoken line. Feeds the image and video prompts.
+    let currentVisual = null;
+    // Same rule as videoPromptDirty, for the Flow character still prompt.
+    let characterStillDirty = false;
+    // The video length picked for each video target; see VIDEO_DURATION_CHOICES.
+    let videoDurationByTarget = { ...DEFAULT_VIDEO_DURATIONS };
+    // True while a review is being written, when a place change must wait
+    // until the results for the old place have landed.
+    let generating = false;
     // The single Image Model input is shared by both image-capable providers,
     // so each provider's choice is remembered separately. '' means "default".
     let imageModelByProvider = { openai: '', gemini: '' };
@@ -173,11 +250,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     let generationHistory = [];
 
     // ---------- Accordion ----------
+    function setAccordionOpen(button, open) {
+        button.classList.toggle('active', open);
+        button.nextElementSibling.style.display = open ? 'block' : 'none';
+    }
+
     document.querySelectorAll('.accordion').forEach(acc => {
         acc.addEventListener('click', function () {
-            this.classList.toggle('active');
-            const panel = this.nextElementSibling;
-            panel.style.display = panel.style.display === 'block' ? 'none' : 'block';
+            setAccordionOpen(this, this.nextElementSibling.style.display !== 'block');
         });
     });
 
@@ -214,6 +294,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             autoDownloadImages: false,
             uploadToImgbb: false,
             vibe: '',
+            videoTarget: 'flow',
+            videoDurations: { ...DEFAULT_VIDEO_DURATIONS },
+            videoAspect: 'auto',
+            flowCharacter: FLOW_DEFAULT_CHARACTER,
+            videoDialogue: true,
             openaiBaseUrl: OPENAI_DEFAULT_BASE_URL,
             openaiModel: OPENAI_DEFAULT_MODEL,
             openaiTemperature: 0.7,
@@ -252,6 +337,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             autoDownloadImages: autoDownloadImagesInput.checked,
             uploadToImgbb: uploadToImgbbInput.checked,
             vibe: userVibeInput.value,
+            videoTarget: videoTargetSelect.value,
+            videoDurations: { ...videoDurationByTarget },
+            videoAspect: videoAspectSelect.value,
+            flowCharacter: normalizeCharacterTag(flowCharacterInput.value),
+            videoDialogue: videoDialogueInput.checked,
             openaiBaseUrl: openaiBaseUrlInput.value.trim() || OPENAI_DEFAULT_BASE_URL,
             openaiModel: openaiModelSelect.value,
             openaiTemperature: parseFloat(openaiTemperatureInput.value),
@@ -294,6 +384,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         autoDownloadImagesInput.checked = Boolean(prefs.autoDownloadImages);
         uploadToImgbbInput.checked = Boolean(prefs.uploadToImgbb);
         userVibeInput.value = prefs.vibe || '';
+        // Saved prefs from before the video settings existed lack these keys.
+        videoTargetSelect.value = prefs.videoTarget === 'generic' ? 'generic' : 'flow';
+        const savedDurations = prefs.videoDurations && typeof prefs.videoDurations === 'object' ? prefs.videoDurations : {};
+        videoDurationByTarget = { ...DEFAULT_VIDEO_DURATIONS, ...savedDurations };
+        renderVideoDurationOptions();
+        videoAspectSelect.value = ['auto', '9:16', '16:9'].includes(prefs.videoAspect) ? prefs.videoAspect : 'auto';
+        flowCharacterInput.value = normalizeCharacterTag(prefs.flowCharacter);
+        videoDialogueInput.checked = prefs.videoDialogue !== undefined ? Boolean(prefs.videoDialogue) : true;
 
         openaiBaseUrlInput.value = prefs.openaiBaseUrl || OPENAI_DEFAULT_BASE_URL;
         const savedOpenaiModels = Array.isArray(prefs.openaiModels) && prefs.openaiModels.length
@@ -318,6 +416,44 @@ document.addEventListener('DOMContentLoaded', async () => {
         updatePolishLabel();
         updateThinkingHint();
         updateImgbbVisibility();
+        updateVideoSettingsVisibility();
+    }
+
+    // Flow resolves a saved character from its @tag, so the tag must stay a
+    // single token: "me" or "@ me" would reach Flow as plain words.
+    function normalizeCharacterTag(raw) {
+        const tag = String(raw || '').replace(/\s+/g, '');
+        if (!tag || tag === '@') return FLOW_DEFAULT_CHARACTER;
+        return tag.startsWith('@') ? tag : `@${tag}`;
+    }
+
+    function videoDurationFor(target, raw) {
+        const choices = VIDEO_DURATION_CHOICES[target] || VIDEO_DURATION_CHOICES.flow;
+        const value = String(raw || '');
+        return choices.some(([v]) => v === value) ? value : (DEFAULT_VIDEO_DURATIONS[target] || DEFAULT_VIDEO_DURATIONS.flow);
+    }
+
+    // The options depend on the target, so they are rebuilt on every target
+    // change (dropdown.js re-syncs its listbox from the mutation).
+    function renderVideoDurationOptions() {
+        const target = videoTargetSelect.value === 'generic' ? 'generic' : 'flow';
+        const fragment = document.createDocumentFragment();
+        for (const [value, text] of VIDEO_DURATION_CHOICES[target]) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = text;
+            fragment.appendChild(option);
+        }
+        videoDurationSelect.replaceChildren(fragment);
+        videoDurationSelect.value = videoDurationFor(target, videoDurationByTarget[target]);
+    }
+
+    function updateVideoSettingsVisibility() {
+        const flow = videoTargetSelect.value === 'flow';
+        flowCharacterGroup.classList.toggle('hidden', !flow);
+        videoDialogueLabel.textContent = flow
+            ? `${normalizeCharacterTag(flowCharacterInput.value)} speaks one short line on camera`
+            : 'Traveler persona speaks one short line on camera';
     }
 
     // ---------- Image model field ----------
@@ -455,9 +591,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     applyPreferences();
 
-    // Persona is the one the user explicitly asked to drive the video prompt;
-    // the rest change the framing the same way they change the image.
-    const VIDEO_PROMPT_INPUTS = [personaStyleSelect, sentimentSelect, aspectRatioSelect, imageStyleSelect, languageModeSelect];
+    // Persona drives the video's camera and action; the rest change its framing
+    // the same way they change the image, plus the video's own settings.
+    const VIDEO_PROMPT_INPUTS = [
+        personaStyleSelect, sentimentSelect, aspectRatioSelect, imageStyleSelect, languageModeSelect,
+        videoTargetSelect, videoDurationSelect, videoAspectSelect, videoDialogueInput, flowCharacterInput
+    ];
 
     [
         providerSelect, sentimentSelect, personaStyleSelect, languageModeSelect, lengthSelect,
@@ -466,7 +605,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         useWebGroundingInput, useImageGroundingInput, userVibeInput,
         openaiModelSelect, copilotModelSelect,
         variantCountSelect, polishLevelInput, avoidRepeatsInput, varyImagesInput,
-        usePlacePhotosInput, stripMetadataInput, autoDownloadImagesInput, uploadToImgbbInput
+        usePlacePhotosInput, stripMetadataInput, autoDownloadImagesInput, uploadToImgbbInput,
+        videoTargetSelect, videoDurationSelect, videoAspectSelect, videoDialogueInput, flowCharacterInput
     ].forEach(el => {
         el.addEventListener('change', () => {
             if (el === providerSelect) {
@@ -483,13 +623,32 @@ document.addEventListener('DOMContentLoaded', async () => {
                 updateImageSettingsVisibility();
             } else if (el === uploadToImgbbInput) {
                 updateImgbbVisibility();
+            } else if (el === flowCharacterInput) {
+                flowCharacterInput.value = normalizeCharacterTag(flowCharacterInput.value);
             }
+            if (el === videoTargetSelect) renderVideoDurationOptions();
+            if (el === videoDurationSelect) {
+                const target = videoTargetSelect.value === 'generic' ? 'generic' : 'flow';
+                videoDurationByTarget[target] = videoDurationFor(target, videoDurationSelect.value);
+            }
+            if (el === videoTargetSelect || el === flowCharacterInput) updateVideoSettingsVisibility();
             if (VIDEO_PROMPT_INPUTS.indexOf(el) !== -1) refreshVideoPrompt();
             savePreferences();
         });
     });
 
     polishLevelInput.addEventListener('input', updatePolishLabel);
+
+    // Ctrl/Cmd+Enter generates from the settings, including while typing notes
+    // into Additional Context - but not from inside the results, where it
+    // would throw away edits to the review or the prompts without asking.
+    document.addEventListener('keydown', (event) => {
+        if (resultsCard.contains(event.target)) return;
+        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !generateBtn.disabled) {
+            event.preventDefault();
+            generateBtn.click();
+        }
+    });
 
     imageModelInput.addEventListener('input', captureImageModelField);
     imageModelInput.addEventListener('change', () => {
@@ -538,7 +697,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     reloadCopilotModelsBtn.addEventListener('click', loadCopilotModels);
 
     // ---------- API key persistence ----------
-    chrome.storage.local.get(['geminiApiKey', 'openaiApiKey', 'openaiBaseUrl', 'copilotApiKey', 'imgbbApiKey', 'keepPanelOpen'], (result) => {
+    function activeProviderKeyInput() {
+        const provider = providerSelect.value;
+        return provider === 'openai' ? openaiApiKeyInput
+            : provider === 'copilot' ? copilotApiKeyInput
+            : apiKeyInput;
+    }
+
+    chrome.storage.local.get(['geminiApiKey', 'openaiApiKey', 'openaiBaseUrl', 'copilotApiKey', 'imgbbApiKey', KEEP_PANEL_KEY], (result) => {
         if (result.geminiApiKey) apiKeyInput.value = result.geminiApiKey;
         if (result.openaiApiKey) openaiApiKeyInput.value = result.openaiApiKey;
         if (result.openaiBaseUrl) openaiBaseUrlInput.value = result.openaiBaseUrl;
@@ -549,15 +715,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         // Lives in chrome.storage (not the localStorage prefs) because the
-        // service worker has to read it too.
-        keepPanelOpenInput.checked = result.keepPanelOpen !== false;
+        // service worker has to read it too. Off unless explicitly turned on.
+        keepPanelOpenInput.checked = result[KEEP_PANEL_KEY] === true;
+
+        // Settings are a one-time job; once the active provider has a key, the
+        // panel opens straight onto the generation controls.
+        setAccordionOpen(apiSettingsAccordion, !activeProviderKeyInput().value.trim());
 
         if (providerSelect.value === 'openai' && openaiApiKeyInput.value.trim()) loadOpenaiModels();
         if (providerSelect.value === 'copilot' && copilotApiKeyInput.value.trim()) loadCopilotModels();
     });
 
     keepPanelOpenInput.addEventListener('change', () => {
-        chrome.storage.local.set({ keepPanelOpen: keepPanelOpenInput.checked });
+        chrome.storage.local.set({ [KEEP_PANEL_KEY]: keepPanelOpenInput.checked });
+        setFollowActiveTab(keepPanelOpenInput.checked);
     });
 
     apiKeyInput.addEventListener('change', (e) => {
@@ -772,18 +943,50 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             // --- visitor reviews ---
             // Maps keeps both a truncated and an expanded copy of each review in
-            // the DOM, so collapse them and keep the fuller text.
+            // the DOM, so collapse them and keep the fuller text. Owner replies
+            // reuse the review text class; they are the business talking, not a
+            // visitor, so they are skipped.
+            function isOwnerReply(el) {
+                if (el.closest('.CDe7pd')) return true;
+                const header = el.parentElement && el.parentElement.firstElementChild;
+                return Boolean(header && header !== el && /response from the owner/i.test(header.textContent || ''));
+            }
+            // Each review card carries its own "N stars" image; the stars tell
+            // the model which complaints come from unhappy visitors.
+            function starsOf(el) {
+                const card = el.closest('[data-review-id]');
+                const starEl = card && card.querySelector('[role="img"][aria-label*="star" i]');
+                const n = starEl ? parseInt((starEl.getAttribute('aria-label') || '').trim(), 10) : NaN;
+                return n >= 1 && n <= 5 ? n : null;
+            }
             const reviewEls = detailPane.querySelectorAll('.MyEned, .wiI7pd, [data-review-id] .wiI7pd');
             const bestByOpening = new Map();
             for (const el of reviewEls) {
+                if (isOwnerReply(el)) continue;
                 const text = clean(el.innerText).replace(/\s*[.\u2026]*\s*More$/i, '').trim();
                 if (!text) continue;
                 const key = text.slice(0, 60).toLowerCase();
                 const existing = bestByOpening.get(key);
-                if (!existing || existing.length < text.length) bestByOpening.set(key, text);
+                if (!existing || existing.text.length < text.length) {
+                    bestByOpening.set(key, { text, stars: starsOf(el) || (existing ? existing.stars : null) });
+                }
             }
-            const reviews = Array.from(bestByOpening.values()).slice(0, 12);
+            const reviews = Array.from(bestByOpening.values())
+                .slice(0, 12)
+                .map(r => (r.stars ? `[${r.stars}\u2605] ${r.text}` : r.text));
             if (!reviews.length) missing.push('visitor reviews');
+
+            // --- "People often mention" topics ---
+            // The review filter chips are Google's own count of what visitors
+            // talk about - the best signal for a place's signature dish or view.
+            const topics = Array.from(detailPane.querySelectorAll('[role="radiogroup"] [role="radio"][aria-label], button[aria-label*="mentioned in"]'))
+                .map(el => /^(.+?),\s*mentioned in ([\d,.]+) reviews?$/i.exec(clean(el.getAttribute('aria-label'))))
+                .filter(Boolean)
+                .map(m => ({ label: m[1], count: parseInt(m[2].replace(/[.,]/g, ''), 10) || 0 }))
+                .filter((t, i, arr) => arr.findIndex(o => o.label.toLowerCase() === t.label.toLowerCase()) === i)
+                .sort((a, b) => b.count - a.count)
+                .slice(0, 10)
+                .map(t => `${t.label} (${t.count})`);
 
             // --- photos, for use as image references ---
             // Maps serves thumbnails with a "=w123-h456" size suffix; request a
@@ -798,7 +1001,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             return {
                 name, address, rating, ratingValue, reviewCount, category,
-                priceLevel, openState, amenities, website, phone, reviews, photos,
+                priceLevel, openState, amenities, website, phone, reviews, topics, photos,
                 missing
             };
         } catch (e) {
@@ -843,19 +1046,95 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
-    // The tab this panel belongs to. The panel is enabled per tab, so whenever
-    // it is on screen the focused window's active tab is its tab.
+    // Which tab this panel reads from.
+    // - Default (Maps only): the panel is tab-scoped. It exists only on the
+    //   Maps tab it was opened from and Chrome hides it on every other tab, so
+    //   it stays bound to that tab. Events about other tabs belong to other
+    //   tabs' panels; reacting to them would scrape a tab this panel is not on.
+    // - "Keep open on all tabs": one panel that follows the active tab of its
+    //   window, as before.
+    let followActiveTab = false;
+    let ownTabId = null;
+    let ownWindowId = null;
     let panelTabId = null;
     let pendingPlace = null;
     let rescanTimer = null;
+    // The last URL that produced a confirmed place, and how many follow-up
+    // reads a place change has had while the Maps pane was still updating.
+    let lastScannedUrl = '';
+    let settleRetries = 0;
+    const MAX_SETTLE_RETRIES = 3;
+
+    async function activeTabInThisWindow() {
+        for (const query of [{ active: true, currentWindow: true }, { active: true, lastFocusedWindow: true }]) {
+            try {
+                const [tab] = await chrome.tabs.query(query);
+                if (tab) return tab;
+            } catch (_) {}
+        }
+        return null;
+    }
+
+    const panelReady = (async () => {
+        try {
+            const stored = await chrome.storage.local.get([KEEP_PANEL_KEY]);
+            followActiveTab = stored[KEEP_PANEL_KEY] === true;
+        } catch (_) {}
+        // Opened from a toolbar click on its tab, so that tab is active now.
+        const tab = await activeTabInThisWindow();
+        if (tab) {
+            ownTabId = tab.id;
+            ownWindowId = tab.windowId;
+            panelTabId = tab.id;
+        }
+    })();
+
+    function setFollowActiveTab(follow) {
+        followActiveTab = follow;
+        // Switching back to a bound panel binds it to the tab it is showing now.
+        if (!follow && panelTabId !== null) ownTabId = panelTabId;
+    }
 
     async function getPanelTab() {
-        try {
-            const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-            return tab || null;
-        } catch (_) {
-            return null;
+        await panelReady;
+        if (!followActiveTab && ownTabId !== null) {
+            try {
+                return await chrome.tabs.get(ownTabId);
+            } catch (_) {
+                return null;
+            }
         }
+        return activeTabInThisWindow();
+    }
+
+    // Panning or zooming rewrites only the "/@lat,lng,zoom" part of a Maps URL.
+    // That is not a new place, and re-reading the page for it costs the Maps
+    // tab a full DOM walk on every pan.
+    function urlWithoutViewport(url) {
+        return String(url || '').replace(/\/@[^/?#]*/, '');
+    }
+
+    function urlPlaceName(url) {
+        const match = /\/maps\/place\/([^/@?#]+)/.exec(String(url || ''));
+        if (!match) return '';
+        try {
+            return decodeURIComponent(match[1].replace(/\+/g, ' '));
+        } catch (_) {
+            return '';
+        }
+    }
+
+    function looseName(text) {
+        return String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    }
+
+    // Right after a click the URL already names the new place while the pane
+    // still shows the old one. A read in that window would adopt stale data.
+    function scrapeMatchesUrl(data, url) {
+        const fromUrl = looseName(urlPlaceName(url));
+        const fromPage = looseName(data.name);
+        if (!fromUrl || !fromPage) return true;
+        return fromUrl === fromPage || fromUrl.includes(fromPage) || fromPage.includes(fromUrl);
     }
 
     function adoptPlace(data) {
@@ -867,6 +1146,41 @@ document.addEventListener('DOMContentLoaded', async () => {
         renderPlaceCard(data);
         placeCard.classList.remove('hidden');
         updateReferenceSupportHint();
+        syncStaleResults();
+    }
+
+    // Results on screen for a place other than the one in the place card -
+    // a history entry for elsewhere, or a manual re-scan - say so, because
+    // Auto-Paste would otherwise drop them into the wrong place's review box.
+    function syncStaleResults() {
+        const shown = !resultsCard.classList.contains('hidden');
+        const target = pendingPlace || currentPlaceInfo;
+        const stale = Boolean(shown && resultsPlaceKey && target && placeKeyOf(target) !== resultsPlaceKey);
+        if (stale) {
+            staleResultsText.textContent = `These results are for "${resultsPlaceInfo ? resultsPlaceInfo.name : 'a previous place'}".`;
+        }
+        staleResultsBanner.classList.toggle('hidden', !stale);
+    }
+
+    // The map came back to the place already in the card, so an open offer
+    // to switch is moot.
+    function withdrawPlaceOffer() {
+        pendingPlace = null;
+        placeChangedBanner.classList.add('hidden');
+        syncStaleResults();
+    }
+
+    // Called once a generation ends: a place change seen while it ran was
+    // held back so the results would land for the place they were written for.
+    function settlePendingPlace() {
+        if (!pendingPlace) return;
+        const next = pendingPlace;
+        const shown = !resultsCard.classList.contains('hidden');
+        if (shown && resultsPlaceKey && placeKeyOf(next) !== resultsPlaceKey) {
+            offerPlace(next);
+        } else {
+            adoptPlace(next);
+        }
     }
 
     function offerPlace(data) {
@@ -875,7 +1189,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         pendingPlace = data;
         placeChangedText.textContent = `The map moved to "${data.name}".`;
         placeChangedBanner.classList.remove('hidden');
-        staleResultsText.textContent = `These results are for "${currentPlaceInfo ? currentPlaceInfo.name : 'a previous place'}".`;
+        const shown = resultsPlaceInfo || currentPlaceInfo;
+        staleResultsText.textContent = `These results are for "${shown ? shown.name : 'a previous place'}".`;
         staleResultsBanner.classList.remove('hidden');
     }
 
@@ -929,8 +1244,31 @@ document.addEventListener('DOMContentLoaded', async () => {
             return;
         }
 
+        const matched = scrapeMatchesUrl(data, tab.url);
+        if (auto && !matched && settleRetries < MAX_SETTLE_RETRIES) {
+            settleRetries++;
+            scheduleRescan(1200);
+            return;
+        }
+        settleRetries = 0;
+
         const newKey = placeKeyOf(data);
-        if (auto && newKey === placeKeyOf(currentPlaceInfo)) return;
+        const currentKey = placeKeyOf(currentPlaceInfo);
+        // Only a read that really shows this URL's place may vouch for it.
+        // After the retries run out on a pane that still shows the old place,
+        // leaving the URL unrecorded lets the next update for it read again.
+        // A different place that just spells its name unlike the URL counts.
+        if (!auto || matched || newKey !== currentKey) lastScannedUrl = tab.url;
+
+        if (auto && newKey === currentKey) {
+            if (pendingPlace) withdrawPlaceOffer();
+            return;
+        }
+        if (auto && generating) {
+            // Results for the old place are on their way; decide once they land.
+            pendingPlace = data;
+            return;
+        }
 
         const resultsVisible = !resultsCard.classList.contains('hidden');
         if (auto && resultsVisible && resultsPlaceKey && newKey !== resultsPlaceKey) {
@@ -940,22 +1278,47 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
-    function scheduleRescan() {
+    function scheduleRescan(delay = 600) {
         // Maps fires a burst of URL updates while panning; settle before reading.
         clearTimeout(rescanTimer);
-        rescanTimer = setTimeout(() => extractMapData({ auto: true }), 600);
+        rescanTimer = setTimeout(() => {
+            // A hidden panel is a tab-scoped one whose tab is in the background;
+            // the active tab belongs to some other panel. It re-reads when shown.
+            if (document.visibilityState === 'hidden') return;
+            extractMapData({ auto: true });
+        }, delay);
     }
 
-    chrome.tabs.onUpdated.addListener((tabId, info) => {
+    chrome.tabs.onUpdated.addListener(async (tabId, info) => {
+        await panelReady;
         if (panelTabId !== null && tabId !== panelTabId) return;
         if (!info.url && info.status !== 'complete') return;
+        if (info.url) {
+            if (lastScannedUrl && urlWithoutViewport(info.url) === urlWithoutViewport(lastScannedUrl)) return;
+            settleRetries = 0;
+        }
         refreshTabContext();
         scheduleRescan();
     });
 
-    chrome.tabs.onActivated.addListener(({ tabId }) => {
-        panelTabId = tabId;
+    chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
+        await panelReady;
+        if (followActiveTab) {
+            if (ownWindowId !== null && windowId !== ownWindowId) return;
+            panelTabId = tabId;
+        } else if (tabId !== ownTabId) {
+            // Another tab is in front, so this panel is hidden. Nothing to do.
+            return;
+        }
         // The banner should flip immediately; the scrape can wait out the debounce.
+        refreshTabContext();
+        scheduleRescan();
+    });
+
+    // A tab-scoped panel coming back into view may have missed a navigation
+    // in a hidden moment; re-read rather than trust what was on screen.
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') return;
         refreshTabContext();
         scheduleRescan();
     });
@@ -981,10 +1344,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         videoPromptOutput.value = '';
         videoPromptDirty = false;
         videoPromptContainer.classList.add('hidden');
+        characterStillOutput.value = '';
+        characterStillDirty = false;
+        characterStillContainer.classList.add('hidden');
         currentVariants = [];
         activeVariantIndex = 0;
+        currentVisual = null;
+        resultsPlaceInfo = null;
         resultsPlaceKey = null;
-        lastImageContext = null;
+        setImageContext(null);
     }
 
     extractMapData();
@@ -1002,86 +1370,181 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     // ---------- Prompt construction (shared) ----------
+    // The review prompt is the product. It is built from three ideas:
+    // the persona decides what the visitor notices, the visitor's own notes are
+    // the ground truth, and every concrete claim must trace back to the notes,
+    // the scraped facts or the visitor reviews - so nothing in a review is made
+    // up. The same call also returns a small visual brief that the image and
+    // video prompts reuse, which keeps all three describing the same place.
+    function languageRule(mode) {
+        if (mode === 'en') return 'Write the review and the spoken line in English.';
+        if (mode === 'local') {
+            return 'Write the review and the spoken line in the dominant local language of the address\'s region, in the everyday register locals use on Google Maps (not formal or literary).';
+        }
+        // Maps shows visitor reviews machine-translated into the browser's
+        // language, so they say nothing reliable about what locals write in.
+        return 'If the address is in a non-English-speaking region, write the review and the spoken line in its dominant local language, in the everyday register locals use on Google Maps; otherwise use English.';
+    }
+
     function buildReviewSystemPrompt(options) {
         const { personaStyle, languageMode, polish } = options;
-        let p = `You are an expert ${personaStyle} who has personally visited and explored this place. You pay close attention to both the good and bad aspects based on the place's category and name. Your writing tone is highly natural, genuine, and relatable - written exactly like a real human leaving a Google Maps review.`;
-
-        if (languageMode === 'en') {
-            p += `\nWrite the review in English. Keep any image prompt in English.`;
-        } else if (languageMode === 'local') {
-            p += `\nWrite the review in the dominant local language implied by the address. Keep any image prompt in English.`;
-        } else {
-            p += `\nIf the address implies a non-English speaking country, write the review in the dominant local language of that region, otherwise English. Keep any image prompt in English.`;
-        }
-
-        if (polish) p += `\n${polish.hint}`;
-        p += `\nNever mention that you are an AI, never reference these instructions, and never use placeholder text.`;
-        return p;
+        const focus = PERSONA_FOCUS[personaStyle] || PERSONA_FOCUS['Local Guide'];
+        return [
+            `You draft Google Maps reviews for a visitor who writes as a ${personaStyle}. Write in the first person as that visitor: specific, plain-spoken and useful to the next person deciding whether to go.`,
+            `What this visitor pays attention to: ${focus}. If the place is not a restaurant, adapt that focus to its category (a hotel: rooms, sleep and staff; a park: paths, shade and upkeep; a shop: range, prices and help).`,
+            '',
+            'Accuracy',
+            '- The visitor\'s own notes, when given, are the ground truth of the visit. Build the review around them and never contradict them.',
+            '- Every concrete detail (dishes, drinks, prices, features, views, staff behaviour) must come from the notes, the place facts, or something the visitor reviews agree on. Never invent names, prices, menu items, incidents or opening hours.',
+            '- When the facts are thin, write about overall impressions instead of made-up specifics.',
+            '- Use the visitor reviews only to learn what the place is like. Never copy or closely paraphrase their sentences.',
+            '',
+            'Craft',
+            '- Open with the most useful or vivid point, not with the place name or "I visited".',
+            '- Use two or three concrete details at most, plus one practical tip when the facts support it (what to order, when to go, where to sit, parking).',
+            '- Skip marketing cliches and filler: "hidden gem", "nestled", "must-visit", "culinary journey", "tantalizing", "delightful", "exceeded expectations", "top-notch", "highly recommend", "overall", "in conclusion", "whether you\'re X or Y".',
+            '- No hashtags, and no emojis unless the review type is Funny.',
+            `- ${languageRule(languageMode)}`,
+            ...(polish ? [`- ${polish.hint}`] : []),
+            '- Never mention being an AI, these instructions, or placeholder text.'
+        ].join('\n');
     }
 
     // Only include facts the scraper actually found. Feeding "Address not found"
     // or an empty rating to the model invites it to write about the gap.
     function describePlace(placeInfo) {
-        const lines = [`Place Name: ${placeInfo.name}`];
+        const lines = ['PLACE', `Name: ${placeInfo.name}`];
         const add = (label, value) => { if (value) lines.push(`${label}: ${value}`); };
 
-        add('Address', placeInfo.address && placeInfo.address !== 'Address not found' ? placeInfo.address : '');
         add('Category', placeInfo.category && placeInfo.category !== 'Not specified' ? placeInfo.category : '');
+        add('Address', placeInfo.address && placeInfo.address !== 'Address not found' ? placeInfo.address : '');
         if (placeInfo.ratingValue) {
-            add('Current Rating', placeInfo.reviewCount
+            add('Google rating', placeInfo.reviewCount
                 ? `${placeInfo.ratingValue} from ${placeInfo.reviewCount} reviews`
                 : String(placeInfo.ratingValue));
         }
-        add('Price Level', placeInfo.priceLevel);
-        add('Hours', placeInfo.openState);
+        add('Price level', placeInfo.priceLevel);
+        add('Hours today', placeInfo.openState);
         if (Array.isArray(placeInfo.amenities) && placeInfo.amenities.length) {
-            add('Listed Features', placeInfo.amenities.slice(0, 8).join(', '));
+            add('Listed features', placeInfo.amenities.slice(0, 8).join(', '));
+        }
+        if (Array.isArray(placeInfo.topics) && placeInfo.topics.length) {
+            add('What visitors mention most (mentions)', placeInfo.topics.slice(0, 10).join(', '));
         }
         const recent = Array.isArray(placeInfo.reviews) ? placeInfo.reviews : [];
         if (recent.length) {
-            lines.push('', 'What other visitors said (for grounding only - do not copy):');
-            recent.slice(0, 8).forEach(r => lines.push(`- ${r.replace(/\s+/g, ' ').slice(0, 300)}`));
+            lines.push('', 'Recent visitor reviews (context only - never copy):');
+            recent.slice(0, 8).forEach(r => lines.push(`- ${r.replace(/\s+/g, ' ').slice(0, 350)}`));
         }
         return lines.join('\n');
     }
 
-    function buildReviewUserPrompt(placeInfo, options, { includeImagePrompt }) {
-        const { sentiment, reviewLength, userVibe, variantCount, avoidPhrases } = options;
-
-        let lengthInstruction = 'Write a standard paragraph, around 3-4 sentences.';
-        if (reviewLength === 'short') lengthInstruction = 'Keep it brief and concise, around 1-2 sentences.';
-        else if (reviewLength === 'long') lengthInstruction = 'Write a comprehensive and detailed review, around 5-7 sentences.';
-
-        const count = Math.max(1, Math.min(3, parseInt(variantCount, 10) || 1));
-
-        let body = `${describePlace(placeInfo)}
-
-Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct authentic, human-like`} ${sentiment} review${count === 1 ? '' : 's'}. ${lengthInstruction}`;
-
-        if (count > 1) {
-            body += `\nEach variant must take a genuinely different angle - a different detail noticed, a different opening, a different rhythm. Do not paraphrase one review ${count} times.`;
-        }
-        if (userVibe) {
-            body += `\nWeave this personal experience in naturally: "${userVibe}"`;
-        }
-        if (Array.isArray(avoidPhrases) && avoidPhrases.length) {
-            body += `\nYou have recently written the reviews below. Avoid reusing their openings, phrasing and structure:\n${avoidPhrases.map(t => `- ${t.slice(0, 160)}`).join('\n')}`;
-        }
-
-        body += `\nAlso pick the star rating (1-5, integer) that honestly matches the tone of each review you write.`;
-        if (includeImagePrompt) {
-            body += `\nAlso write a descriptive image generation prompt for each review, matching the atmosphere it describes. Describe the venue concretely; do not name real people.`;
-        }
-
-        const variantShape = includeImagePrompt
-            ? '{"review": string, "rating": number, "image_prompt": string}'
-            : '{"review": string, "rating": number}';
-        body += `\n\nReturn strictly one JSON object: {"variants": [${variantShape}]} with exactly ${count} item${count === 1 ? '' : 's'}.`;
-
-        return body;
+    function clampVariantCount(raw) {
+        return Math.max(1, Math.min(3, parseInt(raw, 10) || 1));
     }
 
-    // Accepts both the {"variants": [...]} shape we ask for and the older
+    function buildReviewUserPrompt(placeInfo, options, { includeImagePrompt }) {
+        const { sentiment, reviewLength, userVibe, variantCount, avoidPhrases } = options;
+        const guide = SENTIMENT_GUIDE[sentiment] || SENTIMENT_GUIDE.Positive;
+        const count = clampVariantCount(variantCount);
+        const sections = [describePlace(placeInfo)];
+
+        if (userVibe) {
+            sections.push(`VISITOR'S OWN NOTES (ground truth - build the review around these)\n"${userVibe}"`);
+        }
+
+        const task = [
+            'TASK',
+            `Write ${count === 1 ? 'one review' : `${count} reviews`} of type "${sentiment}": ${guide.brief}.`,
+            `Length: ${LENGTH_GUIDE[reviewLength] || LENGTH_GUIDE.medium}.`,
+            `Star rating: ${guide.stars}. Give each review the whole-number rating its text actually supports.`
+        ];
+        if (count > 1) {
+            task.push(`Each review must take a genuinely different angle - a different detail, opening and rhythm. Do not paraphrase one review ${count} times.`);
+        }
+        if (Array.isArray(avoidPhrases) && avoidPhrases.length) {
+            task.push(`Reviews this visitor wrote recently. Do not reuse their openings, phrasing or structure:\n${avoidPhrases.map(t => `- ${t.slice(0, 160)}`).join('\n')}`);
+        }
+        sections.push(task.join('\n'));
+
+        const visual = [
+            'VISUAL BRIEF (always in English; it feeds the photo and video prompts)',
+            '- visual.signature: the single most photographable thing this place is known for - a specific dish, drink, view or feature - taken from what visitors mention most, the visitor reviews or the category. Concrete, under 15 words.',
+            '- visual.setting: one sentence on what the space physically looks like - layout, materials, light, typical crowd. Only what the facts support; stay generic for the category when unknown.',
+            '- visual.shots: three distinct photo ideas of this place, each a different subject or angle, each under 20 words.',
+            '- visual.spoken_line: one natural sentence (12 words max) this visitor would say on camera here, matching the review\'s tone and language. No hashtags or slogans.'
+        ];
+        if (includeImagePrompt) {
+            visual.push('- image_prompt (one per review): a self-contained English photo prompt of 50-100 words matching that review. Lead with the main subject, then the setting, light and time of day, camera position and lens, and mood. Depict only details the facts support. No legible text, signage, logos or menus; people only incidental (from behind or out of focus), never identifiable faces.');
+        }
+        sections.push(visual.join('\n'));
+
+        const variantShape = includeImagePrompt
+            ? '{"review": string, "rating": integer, "image_prompt": string}'
+            : '{"review": string, "rating": integer}';
+        sections.push([
+            'OUTPUT',
+            'Return exactly one JSON object and nothing else:',
+            `{"visual": {"signature": string, "setting": string, "shots": [string, string, string], "spoken_line": string}, "variants": [${variantShape}]}`,
+            `"variants" must contain exactly ${count} item${count === 1 ? '' : 's'}.`
+        ].join('\n'));
+
+        return sections.join('\n\n');
+    }
+
+    // Gemini structured output. It guarantees the shape, so a long review never
+    // comes back as unparseable prose. Uppercase types are the REST enum form.
+    function reviewResponseSchema(count, includeImagePrompt) {
+        const text = { type: 'STRING' };
+        const variantProps = { review: text, rating: { type: 'INTEGER' } };
+        const variantRequired = ['review', 'rating'];
+        if (includeImagePrompt) {
+            variantProps.image_prompt = text;
+            variantRequired.push('image_prompt');
+        }
+        return {
+            type: 'OBJECT',
+            properties: {
+                visual: {
+                    type: 'OBJECT',
+                    properties: {
+                        signature: text,
+                        setting: text,
+                        shots: { type: 'ARRAY', items: text },
+                        spoken_line: text
+                    },
+                    required: ['signature', 'setting', 'shots', 'spoken_line'],
+                    propertyOrdering: ['signature', 'setting', 'shots', 'spoken_line']
+                },
+                variants: {
+                    type: 'ARRAY',
+                    minItems: count,
+                    maxItems: count,
+                    items: {
+                        type: 'OBJECT',
+                        properties: variantProps,
+                        required: variantRequired,
+                        propertyOrdering: variantRequired.slice()
+                    }
+                }
+            },
+            required: ['visual', 'variants'],
+            propertyOrdering: ['visual', 'variants']
+        };
+    }
+
+    function normalizeVisual(raw) {
+        const v = raw && typeof raw === 'object' ? raw : {};
+        const text = x => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim() : '');
+        return {
+            signature: text(v.signature).replace(/[.\s]+$/, ''),
+            setting: text(v.setting).replace(/[.\s]+$/, ''),
+            shots: (Array.isArray(v.shots) ? v.shots : []).map(text).filter(Boolean).slice(0, 4),
+            spokenLine: text(v.spoken_line || v.spokenLine).replace(/^["'\u201c\u201d]+|["'\u201c\u201d]+$/g, '')
+        };
+    }
+
+    // Accepts the {"visual", "variants": [...]} shape we ask for, plus the older
     // {"review", "image_prompt"} shape, so a model that ignores the schema still
     // produces something usable.
     function normalizeReviewResult(parsed) {
@@ -1105,7 +1568,7 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
             .filter(v => v.review);
 
         if (!variants.length) throw new Error('Model returned no usable review text.');
-        return variants;
+        return { variants, visual: normalizeVisual(parsed && parsed.visual) };
     }
 
     function tryParseJsonText(text) {
@@ -1222,143 +1685,380 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
         }, onRetry);
     }
 
-    // Reasoning controls are the parameter endpoints most often reject, and the
-    // model field is free text, so send them and retry once without on a 400.
+    // ---------- Optional request parameters ----------
+    // The model fields are free text, so any optional knob - thinking, reasoning
+    // effort, JSON mode, a response schema, temperature - may be rejected by the
+    // model or endpoint behind it. A 400/422 that names a knob sheds that knob
+    // and retries; one that only looks like a parameter complaint sheds one
+    // knob per retry, in order. What had to be shed is remembered per
+    // endpoint+model for a few days,
+    // so later requests skip the failed round trip instead of paying it every
+    // time (gpt-4o-mini with a reasoning effort, gpt-5 with a temperature, ...).
+    const SHED_STORAGE_KEY = 'mapsReviewShedParams';
+    const SHED_TTL_MS = 3 * 24 * 60 * 60 * 1000;
+    let shedMemory = {};
+    try {
+        shedMemory = JSON.parse(localStorage.getItem(SHED_STORAGE_KEY) || '{}') || {};
+    } catch (_) {
+        shedMemory = {};
+    }
+
+    function rememberedSheds(scope) {
+        const entry = shedMemory[scope];
+        if (!entry || !Array.isArray(entry.ids) || Date.now() - entry.at > SHED_TTL_MS) return new Set();
+        return new Set(entry.ids);
+    }
+
+    function rememberSheds(scope, ids) {
+        shedMemory[scope] = { at: Date.now(), ids: Array.from(ids) };
+        try {
+            localStorage.setItem(SHED_STORAGE_KEY, JSON.stringify(shedMemory));
+        } catch (_) {}
+    }
+
     function looksLikeRejectedParam(message) {
-        return /thinking|thought|reasoning|unsupported|unrecognized|unknown (field|parameter|argument)|invalid.*(parameter|argument|field)|extra inputs/i
+        return /thinking|thought|budget|reasoning|schema|response_format|temperature|unsupported|not supported|unrecognized|unknown (name|field|parameter|argument)|invalid.*(parameter|argument|field|value)|extra inputs/i
             .test(message || '');
     }
 
-    async function postJsonSheddingThinking(url, headers, payload, stripThinking) {
+    // knobs: [{ id, pattern, drop(payload) -> payload }], in shedding order.
+    async function postJsonAdaptive(url, headers, payload, knobs, scope) {
         const onRetry = loaderRetryNotice('Model');
-        try {
-            return await postJson(url, headers, payload, onRetry);
-        } catch (error) {
-            const retriable = (error.status === 400 || error.status === 422)
-                && looksLikeRejectedParam(error.message);
-            if (!retriable) throw error;
-            return postJson(url, headers, stripThinking(payload), onRetry);
+        const remembered = rememberedSheds(scope);
+        const shed = new Set();
+        let current = payload;
+        for (const knob of knobs) {
+            if (remembered.has(knob.id)) {
+                current = knob.drop(current);
+                shed.add(knob.id);
+            }
+        }
+        const learned = new Set();
+        // A generic complaint ("Request contains an invalid argument.") names
+        // no knob, so those go one at a time, in order. Such a guess is only
+        // remembered once the response changes after it; if the same error comes
+        // straight back, that knob was not the culprit and stays out of memory.
+        let guess = null;
+
+        for (;;) {
+            try {
+                const data = await postJson(url, headers, current, onRetry);
+                if (guess) learned.add(guess.id);
+                if (learned.size) rememberSheds(scope, new Set([...remembered, ...learned]));
+                return data;
+            } catch (error) {
+                const message = error.message || '';
+                if (guess && (error.status !== guess.status || message !== guess.message)) learned.add(guess.id);
+                guess = null;
+                if (error.status !== 400 && error.status !== 422) throw error;
+                const live = knobs.filter(knob => !shed.has(knob.id));
+                const named = live.filter(knob => knob.pattern.test(message));
+                const victims = named.length ? named
+                    : looksLikeRejectedParam(message) && live.length ? [live[0]]
+                    : [];
+                if (!victims.length) throw error;
+                for (const knob of victims) {
+                    current = knob.drop(current);
+                    shed.add(knob.id);
+                    if (named.length) learned.add(knob.id);
+                }
+                if (!named.length) guess = { id: victims[0].id, status: error.status, message };
+            }
         }
     }
 
+    function withoutKey(object, key) {
+        const { [key]: _removed, ...rest } = object;
+        return rest;
+    }
+
+    function withoutGenerationConfigKey(key) {
+        return (payload) => ({ ...payload, generationConfig: withoutKey(payload.generationConfig || {}, key) });
+    }
+
     // ---------- Provider: Gemini direct ----------
+    // Gemini 3 takes a thinking level (Pro cannot go below "low"); 2.5 takes a
+    // token budget, and 2.5 Pro cannot switch thinking off, so its floor is 128.
+    function geminiThinkingConfig(model, level, includeThoughts) {
+        if (!Object.prototype.hasOwnProperty.call(THINKING_BUDGETS, level)) return null;
+        let config;
+        if (/^gemini-3/i.test(model)) {
+            const pro = /-pro/i.test(model);
+            config = { thinkingLevel: pro ? (level === 'medium' || level === 'high' ? 'high' : 'low') : level };
+        } else {
+            let budget = THINKING_BUDGETS[level];
+            if (budget === 0 && /2\.5-pro/i.test(model)) budget = 128;
+            config = { thinkingBudget: budget };
+        }
+        if (includeThoughts) config.includeThoughts = true;
+        return config;
+    }
+
     async function generateReviewViaGemini(apiKey, placeInfo, options) {
         const model = ((options.textModel || '').trim() || GEMINI_DEFAULT_MODEL).replace(/^models\//, '');
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const includeImagePrompt = options.enableImages;
         const systemPrompt = buildReviewSystemPrompt(options);
-        const userPrompt = buildReviewUserPrompt(placeInfo, options, { includeImagePrompt: options.enableImages });
+        const userPrompt = buildReviewUserPrompt(placeInfo, options, { includeImagePrompt });
 
         const payload = {
-            contents: [{ parts: [{ text: userPrompt }] }],
+            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
             systemInstruction: { parts: [{ text: systemPrompt }] },
-            generationConfig: { responseMimeType: 'application/json' }
+            generationConfig: {
+                responseMimeType: 'application/json',
+                responseSchema: reviewResponseSchema(clampVariantCount(options.variantCount), includeImagePrompt)
+            }
         };
 
-        const budget = THINKING_BUDGETS[options.thinkingLevel];
-        if (budget !== undefined) {
-            payload.generationConfig.thinkingConfig = { thinkingBudget: budget };
-            if (options.includeThoughts) payload.generationConfig.thinkingConfig.includeThoughts = true;
-        }
+        const thinkingConfig = geminiThinkingConfig(model, options.thinkingLevel, options.includeThoughts);
+        if (thinkingConfig) payload.generationConfig.thinkingConfig = thinkingConfig;
 
-        const data = await postJsonSheddingThinking(endpoint, {}, payload, (p) => {
-            const next = JSON.parse(JSON.stringify(p));
-            delete next.generationConfig.thinkingConfig;
-            return next;
-        });
+        // Only knobs actually in the payload, so a blind guess never "drops"
+        // something that was not sent.
+        const knobs = [
+            thinkingConfig && {
+                id: `thinking:${options.thinkingLevel}`,
+                pattern: /thinking|thought|budget/i,
+                drop: withoutGenerationConfigKey('thinkingConfig')
+            },
+            {
+                id: 'schema',
+                pattern: /schema|propertyOrdering|minItems|maxItems/i,
+                drop: withoutGenerationConfigKey('responseSchema')
+            }
+        ].filter(Boolean);
+        const data = await postJsonAdaptive(endpoint, {}, payload, knobs, `gemini|${model}`);
 
-        const parts = data?.candidates?.[0]?.content?.parts || [];
+        const candidate = data?.candidates?.[0];
+        const parts = candidate?.content?.parts || [];
         // With includeThoughts the reasoning arrives as sibling parts flagged
         // thought:true; everything else is the answer.
         const thoughts = parts.filter(part => part.thought).map(part => part.text || '').join('\n').trim();
         const text = parts.filter(part => !part.thought).map(part => part.text || '').join('').trim();
-        if (!text) throw new Error(`Gemini model "${model}" returned no text.`);
+        if (!text) {
+            const reason = data?.promptFeedback?.blockReason
+                || (candidate?.finishReason && candidate.finishReason !== 'STOP' ? candidate.finishReason : '');
+            throw new Error(`Gemini model "${model}" returned no text${reason ? ` (${reason})` : ''}.`);
+        }
 
-        return { variants: normalizeReviewResult(tryParseJsonText(text)), thoughts };
+        return { ...normalizeReviewResult(tryParseJsonText(text)), thoughts };
     }
 
-    const IMAGE_STYLE_HINTS = {
-        photorealistic: 'photorealistic, real-life details, natural textures',
-        cinematic: 'cinematic composition, dramatic lighting, wide dynamic range',
-        'golden-hour': 'golden hour sunlight, warm tones, soft glow',
-        'night-vibrant': 'vibrant night scene, neon accents, rich contrast'
-    };
+    const collapseSpace = value => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
 
-    // Each image in a batch gets its own shot direction, otherwise N calls with
-    // an identical prompt come back as N near-identical pictures.
+    const IMAGE_STYLE_HINTS = {
+        photorealistic: 'Photorealistic photograph: natural available light, true-to-life colour, real textures and small imperfections, no CGI or over-processed HDR look',
+        cinematic: 'Cinematic photograph: shaped directional light, rich contrast, wide dynamic range, subtle film grain',
+        'golden-hour': 'Golden-hour photograph: low warm sun, long soft shadows, gentle haze and glow',
+        'night-vibrant': 'Night photograph: practical and neon light sources, deep saturated shadows, clean highlights'
+    };
+    // Image models garble lettering, so signage and menus come out as noise.
+    const IMAGE_GUARD = 'No legible text, logos or watermarks.';
+    const REFERENCE_HINT = 'Use the supplied reference photographs for the venue\'s real appearance, materials and layout. Do not reproduce recognisable faces.';
+
+    // The first image is the model's own prompt, untouched. With "vary" on,
+    // each further image leads with a different shot - the model's own list
+    // for this place when it gave one - and keeps the first prompt as the
+    // description of the place, so the batch reads as one visit.
     function composeImagePrompt(promptText, options, index) {
+        const base = collapseSpace(promptText).replace(/[.\s]+$/, '');
         const style = IMAGE_STYLE_HINTS[options.imageStyle] || IMAGE_STYLE_HINTS.photorealistic;
-        const parts = [promptText, `Style guidance: ${style}`];
-        if (options.varyImages && index > 0) parts.push(SHOT_VARIATIONS[index % SHOT_VARIATIONS.length]);
-        else if (options.varyImages) parts.push(SHOT_VARIATIONS[0]);
-        return parts.filter(Boolean).join('. ');
+        if (!options.varyImages || index === 0) return `${base}. ${style}. ${IMAGE_GUARD}`;
+        const shots = Array.isArray(options.shots) ? options.shots : [];
+        const shot = (shots[index - 1] || SHOT_VARIATIONS[(index - 1) % SHOT_VARIATIONS.length]).replace(/[.\s]+$/, '');
+        return `${shot}. Same place, materials, palette and light as this description: ${base}. ${style}. ${IMAGE_GUARD}`;
     }
 
     // ---------- Video prompt ----------
-    // Veo, Sora, Kling, Runway and Hailuo all read the opening sentence hardest
-    // and then a short labelled block, so the prompt is emitted as one standalone
-    // hook line followed by "Label: value" lines. It is composed here instead of
-    // asked of the model: the persona dropdown can then rebuild it instantly, for
-    // free, and it still works when image generation is switched off.
+    // Composed here rather than asked of the model: switching persona, target,
+    // length or aspect rebuilds it instantly and for free, and it still works
+    // with image generation off. The place-specific parts come from the
+    // model's visual brief (signature detail, setting, spoken line).
+    //
+    // Two targets:
+    // - Google Flow: the person on camera is the user's saved Flow character,
+    //   referenced by its tag (default @me), so Flow renders the user - face
+    //   included - consistently through the clip. The tag is never written in
+    //   the possessive ("@me's"), which would stop Flow resolving it.
+    // - Other tools (Veo, Sora, Kling, Runway): an anonymous visitor whose face
+    //   never reads, so no generated stranger is identifiable.
+    //
+    // Video models read the opening sentence hardest, then a short labelled
+    // block. Each persona has four beats whose timestamps are spread over the
+    // chosen length (10 or 12 s - Google Flow allows up to 12 s).
     const VIDEO_PERSONA_SHOTS = {
         'Local Guide': {
-            hook: 'A local walking someone through',
+            hook: { flow: '{me} shows a friend around', anon: 'A local walking someone through' },
+            character: 'a regular who knows the place well, relaxed and confident',
             subject: 'one local resident in everyday clothes, filmed from behind or over the shoulder so the face never reads clearly, other people soft in the background',
             rig: 'handheld at chest height with honest micro-shake, 35mm, deep enough focus that the whole room reads',
-            camera: 'a continuous walking tracking shot that drifts past the frontage then pushes through the entrance in one unbroken move',
-            action: '0-2s the frontage and the street it sits on; 2-5s they step through the doorway and the exposure rolls from daylight to interior light; 5-8s the walk slows and settles on the one detail the place is known for',
+            camera: {
+                flow: 'a continuous walking tracking shot that follows {me} from the frontage through the entrance and into the space',
+                anon: 'a continuous walking tracking shot that drifts past the frontage then pushes through the entrance in one unbroken move'
+            },
+            beats: {
+                flow: [
+                    '{me} walks up to the frontage and glances back at the camera, the street alive behind',
+                    '{me} steps through the entrance as the exposure rolls from daylight to the interior light',
+                    '{me} leads the camera past the seating toward {signature} and points it out',
+                    '{me} stops beside it and turns to the camera with {reaction}, and the frame settles'
+                ],
+                anon: [
+                    'the frontage and the street it sits on',
+                    'they step through the doorway and the exposure rolls from daylight to interior light',
+                    'the walk carries on past the seating, other visitors soft in the background',
+                    'the walk slows and settles on {signature}'
+                ]
+            },
+            still: '{me} standing at the frontage, glancing back at the camera as if inviting a friend in, the street alive behind',
             audio: 'location sound only - street noise crossfading to room tone, real overlapping chatter, footsteps, a door',
             scene: 'the entrance and the space just inside, lived-in and everyday',
+            signature: 'the one detail the place is known for',
             avoid: 'crowd faces in sharp focus'
         },
         'Food Critic': {
-            hook: 'Close-up food cinematography of a plated dish at',
+            hook: { flow: '{me} tastes the signature dish at', anon: 'Close-up food cinematography of a plated dish at' },
+            character: 'a discerning food writer, composed and attentive',
             subject: 'the dish is the subject - no full person in frame, at most one pair of anonymous hands entering from the right, cropped at the forearm, no face',
-            rig: 'motorised slider on a locked tripod head, 85mm macro at T2.0, very shallow depth of field at plate height',
-            camera: 'a slow lateral slider push across the plate holding focus on the hero element - no handheld, no orbit, no zoom',
-            action: '0-2s extreme macro on surface texture, glaze and crumb catching the light; 2-5s the slider pulls back to reveal the whole plate with steam curling through the backlight; 5-8s hands enter and make one decisive move - a cut, a lift, a pour - and the focus racks to follow it',
-            audio: 'close dry foley - cutlery on ceramic, crust cracking, a low sizzle from the pass, dining-room chatter pushed two rooms back, no music and no speech',
+            rig: {
+                flow: 'slider on a locked tripod at table height, 50mm, shallow depth of field that racks between the food and {me}',
+                anon: 'motorised slider on a locked tripod head, 85mm macro at T2.0, very shallow depth of field at plate height'
+            },
+            camera: {
+                flow: 'a slow lateral slider move across the table and back to {me} - no handheld, no orbit, no zoom',
+                anon: 'a slow lateral slider push across the plate holding focus on the hero element - no handheld, no orbit, no zoom'
+            },
+            beats: {
+                flow: [
+                    '{me} seated at the table with {signature} in front, studying it closely',
+                    'the slider glides in close across {signature}, its surface texture and detail catching the light, {me} soft behind it',
+                    '{me} takes a first taste and pauses on it as the focus racks back onto the face',
+                    '{me} looks up at the camera with {reaction}, the food still sharp in the foreground'
+                ],
+                anon: [
+                    'extreme macro on surface texture, glaze and crumb catching the light',
+                    'the slider pulls back to reveal the whole plate with steam curling through the backlight',
+                    'hands enter and make one decisive move - a cut, a lift, a pour',
+                    'the focus racks to follow the move and settles on {signature}'
+                ]
+            },
+            still: '{me} seated at a table with {signature} in front, studying it closely',
+            audio: 'close dry foley - cutlery on ceramic, a low sizzle from the kitchen, dining-room chatter pushed two rooms back, no music',
             scene: 'a table setting in the dining room, blurred seating behind',
+            signature: 'the signature dish',
             avoid: 'duplicated cutlery, food morphing'
         },
         Traveler: {
-            hook: 'A solo travel vlogger filming themselves at',
+            hook: { flow: '{me} vlogs a first visit to', anon: 'A solo travel vlogger filming themselves at' },
+            character: 'a solo traveller with a small backpack, curious and upbeat, holding a compact camera on a handheld gimbal',
             subject: 'one solo traveler with a small backpack, arm extended holding a compact camera mounted on a handheld three-axis gimbal with a visible joystick thumb-control, framed at arm\'s length, face angled away so it never reads clearly',
             rig: 'the gimbal glide itself - floaty, weightless, zero shake, 18mm wide with a slight barrel bend and walking bob',
-            camera: 'a smooth gimbal-stabilised forward walk plus one joystick whip-pan that swings the frame off the traveler and across the location before easing part-way back',
-            action: '0-2s the traveler at arm\'s length talking to the lens while the place moves behind them; 2-5s the joystick pan sweeps off them and across the busiest layer of the location, sun flaring through; 5-8s the gimbal keeps pushing forward and settles on a human-scale detail with the traveler\'s shoulder still in the bottom of frame',
-            audio: 'dense on-location ambience with light wind on the mic and footsteps; the traveler says one short unscripted line to camera, low in the mix, not lip-synced',
+            camera: {
+                flow: 'a selfie-style gimbal walk with {me} at arm\'s length talking to the lens, plus one joystick whip-pan off {me} across the location before easing back',
+                anon: 'a smooth gimbal-stabilised forward walk plus one joystick whip-pan that swings the frame off the traveler and across the location before easing part-way back'
+            },
+            beats: {
+                flow: [
+                    '{me} walks toward the place at arm\'s length from the lens, talking to camera as it comes into view behind',
+                    'the joystick pan sweeps off {me} and across the busiest part of the place, sun flaring through',
+                    'the pan eases back to {me}, who steps in closer to {signature}',
+                    '{me} turns to the lens with {reaction}, the place framed over the shoulder'
+                ],
+                anon: [
+                    'the traveler at arm\'s length, face angled away, while the place moves behind them',
+                    'the joystick pan sweeps off them and across the busiest layer of the location, sun flaring through',
+                    'the gimbal keeps pushing forward through the space',
+                    'it settles on {signature} with the traveler\'s shoulder still in the bottom of frame'
+                ]
+            },
+            still: '{me} holding a small gimbal camera at arm\'s length, talking to the lens with the place behind',
+            audio: 'dense on-location ambience with light wind on the mic and footsteps',
             scene: 'the approach and the busiest part of the place',
+            signature: 'the most distinctive view',
             avoid: 'crowd faces in sharp focus, camera floating detached from the hand',
             speaks: true
         },
         'Family Visitor': {
-            hook: 'A parent and child spending an afternoon at',
+            hook: { flow: '{me} spends an afternoon with family at', anon: 'A parent and child spending an afternoon at' },
+            character: 'a warm, easygoing parent, with one young child who is only ever seen from behind',
             subject: 'one adult and one child at mid-distance, both seen from behind, faces never turned toward camera, the frame cluttered and warm rather than composed',
             rig: 'one-handed phone at chest height with no stabiliser - genuine shake, a horizon off by a degree, one autofocus hunt, 26mm and everything sharp',
-            camera: 'a loose reactive pan following whoever is moving, then a tilt down to child height and back up with a small overshoot',
-            action: '0-2s wide of the group settling in, a subject drifting off-centre before the operator recentres; 2-5s a loose pan across the table or the space; 5-8s a tilt down to something at kid height then a rushed tilt back up as the shot ends mid-move',
-            audio: 'overlapping family chatter with a child\'s laugh over the top, chairs scraping, venue music leaking in tinny and distant, voices unintelligible and no scripted dialogue',
+            camera: {
+                flow: 'a loose reactive pan that follows whoever is moving, then a tilt down to child height and back up to {me}',
+                anon: 'a loose reactive pan following whoever is moving, then a tilt down to child height and back up with a small overshoot'
+            },
+            beats: {
+                flow: [
+                    '{me} and the child settle in, the frame cluttered and warm, the child drifting off-centre',
+                    'a loose pan across the table and the space around them',
+                    'a tilt down to {signature} at child height',
+                    'the tilt rushes back up to {me}, who looks at the camera with {reaction}'
+                ],
+                anon: [
+                    'wide of the group settling in, a subject drifting off-centre before the operator recentres',
+                    'a loose pan across the table or the space',
+                    'a tilt down to {signature} at kid height',
+                    'a rushed tilt back up as the shot ends mid-move'
+                ]
+            },
+            still: '{me} sitting at a table beside a young child seen from behind, turning toward the camera',
+            audio: 'overlapping family chatter with a child\'s laugh over the top, chairs scraping, venue music leaking in tinny and distant',
             scene: 'an open area with room to walk, seating along one side',
+            signature: 'the spot the kids head for first',
             avoid: 'distorted child proportions, merging figures'
         },
         'Business Visitor': {
-            hook: 'A professional settling in to work at',
+            hook: { flow: '{me} works from a quiet table at', anon: 'A professional settling in to work at' },
+            character: 'a composed professional with a laptop and a coffee',
             subject: 'one person in smart clothing at mid-shot from behind or three-quarters back, laptop bag and coffee, no face toward camera',
             rig: 'tripod, 35mm, clean and steady, no shake',
-            camera: 'a slow push in, or locked off while the subject moves through the frame',
-            action: '0-2s the corner of the room, clean lines and empty table; 2-5s they set a laptop and a coffee down and sit; 5-8s the push settles as steam rises from the cup and the screen glow lands on their hands',
-            audio: 'quiet room tone - low keyboard clicks, a distant espresso machine, no speech',
+            camera: {
+                flow: 'a slow, steady push in toward {me} at the table',
+                anon: 'a slow push in, or locked off while the subject moves through the frame'
+            },
+            beats: {
+                flow: [
+                    '{me} seated at a quiet corner table, laptop open and a coffee beside it, eyes on the screen',
+                    'the push eases in as {me} types, then lifts the cup for a sip',
+                    'steam rises from the cup as the screen glow lands on {me}',
+                    '{me} glances up from the screen to the camera with {reaction}'
+                ],
+                anon: [
+                    'the corner of the room, clean lines and an empty table',
+                    'they set a laptop and a coffee down and sit',
+                    'the push continues as steam rises from the cup',
+                    'the push settles as the screen glow lands on their hands'
+                ]
+            },
+            still: '{me} seated at a quiet corner table, laptop open and a coffee beside it, eyes on the screen',
+            audio: 'quiet room tone - low keyboard clicks, a distant espresso machine',
             scene: 'a quiet corner table or lobby seating, clean lines',
+            signature: 'a quiet corner table',
             avoid: 'duplicated laptop screens, legible screen text'
         }
     };
 
-    // Sentiment never changes the rig, only the set dressing and the pace.
+    // Sentiment never changes the rig, only the set dressing, the pace and how
+    // the character reacts at the end.
     const VIDEO_MOOD_HINTS = {
         Positive: { pace: '', dressing: 'warm and cared-for, everything in its place' },
         Average: { pace: ', unhurried', dressing: 'ordinary and a little worn, nothing staged' },
         Negative: { pace: ', slower and flatter', dressing: 'tired surfaces, harsh flat light, empty seats' },
         Funny: { pace: ', held a beat too long', dressing: 'one small absurd detail left in the frame' }
+    };
+
+    const VIDEO_REACTIONS = {
+        Positive: 'a genuine, satisfied smile and a small nod',
+        Average: 'a fair, so-so shrug and a half smile',
+        Negative: 'a flat, unimpressed look, restrained rather than theatrical',
+        Funny: 'a deadpan double take, played completely straight'
+    };
+
+    const STILL_EXPRESSIONS = {
+        Positive: 'with a relaxed, genuine smile',
+        Average: 'with an easy, neutral expression',
+        Negative: 'with an unimpressed, neutral expression',
+        Funny: 'with a mock-serious expression'
     };
 
     const VIDEO_GRADE_HINTS = {
@@ -1372,7 +2072,13 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
     // trailing line meant for the tool's own negative-prompt field.
     const VIDEO_BASE_AVOID = ['readable text', 'watermark', 'subtitles', 'extra limbs', 'warped hands', 'sudden cuts'];
 
-    const cleanVideoText = value => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+    const VIDEO_FRAMES = {
+        '16:9': 'Widescreen framing, the space readable around the subject.',
+        '9:16': 'Vertical framing, subject centred with headroom above.',
+        '1:1': 'Square framing, subject centred.'
+    };
+
+    const cleanVideoText = collapseSpace;
 
     // The street number and the post code are noise; the city is a look cue.
     function videoLocality(placeInfo) {
@@ -1386,28 +2092,36 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
     }
 
     // "a Bangladeshi restaurant", or just "a venue" when the scraper missed it.
+    // Maps writes categories in sentence case; a lone word like "Restaurant"
+    // is a common noun, while a longer one may start with a proper adjective.
     function videoVenuePhrase(placeInfo) {
-        const category = cleanVideoText((placeInfo || {}).category);
+        let category = cleanVideoText((placeInfo || {}).category);
         if (!category || category === 'Not specified') return 'a venue';
+        if (!/\s/.test(category)) category = category.toLowerCase();
         return `${/^[aeiou]/i.test(category) ? 'an' : 'a'} ${category}`;
     }
 
-    // Video models take a handful of ratios; the image dropdown offers shapes like
-    // 8:1 that none of them accept, so the ratio is bucketed rather than echoed.
-    function videoAspect(aspectRatio) {
-        const [w, h] = String(aspectRatio || '1:1').split(':').map(Number);
-        const r = (w > 0 && h > 0) ? w / h : 1;
-        // 4:3 and wider is landscape; 4:5 and taller is the portrait crop social
-        // video actually uses. Everything between reads as square.
-        if (r >= 1.3) return { ratio: '16:9', framing: 'Widescreen framing, the space readable around the subject.' };
-        if (r <= 0.8) return { ratio: '9:16', framing: 'Vertical framing, subject centred with headroom above.' };
-        return { ratio: '1:1', framing: 'Square framing, subject centred.' };
+    // Video models take a handful of ratios; the image dropdown offers shapes
+    // like 8:1 that none of them accept, so "match image" buckets the ratio.
+    // Flow renders only 16:9 and 9:16, so a square image maps to vertical there.
+    function videoAspect(choice, imageRatio, flow) {
+        let ratio = choice;
+        if (ratio !== '16:9' && ratio !== '9:16') {
+            const [w, h] = String(imageRatio || '1:1').split(':').map(Number);
+            const r = (w > 0 && h > 0) ? w / h : 1;
+            // 4:3 and wider is landscape; 4:5 and taller is the portrait crop
+            // social video actually uses. Everything between reads as square.
+            ratio = r >= 1.3 ? '16:9' : (r <= 0.8 || flow) ? '9:16' : '1:1';
+        }
+        return { ratio, framing: VIDEO_FRAMES[ratio] };
     }
 
-    // The model already wrote the image prompt to match the review's atmosphere,
-    // so it makes the best scene bed - but its still-photography vocabulary fights
-    // the Camera line and has to come out first.
-    function videoSceneBed(imagePrompt, placeInfo, persona) {
+    // The visual brief's setting is written for exactly this. Without it the
+    // image prompt makes the next best scene bed - but its still-photography
+    // vocabulary fights the Camera line and has to come out first.
+    function videoSceneBed(imagePrompt, placeInfo, persona, visual) {
+        if (visual && visual.setting) return visual.setting;
+
         const bed = cleanVideoText(imagePrompt)
             .replace(/\bstyle guidance:[^.]*/gi, '')
             .replace(/\b(shot on|captured with|photographed (?:on|with))[^.,;]*/gi, '')
@@ -1432,71 +2146,161 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
         return tier ? `${built}, ${tier}` : built;
     }
 
-    function composeVideoPrompt(personaStyle, placeInfo, imagePrompt, options) {
+    // "0-3s", "3-6s", ... for 12 s; "0-2.5s", "2.5-5s", ... for 10 s.
+    function beatWindows(seconds, count) {
+        const at = n => String(Math.round(n * 10) / 10);
+        return Array.from({ length: count }, (_, i) => `${at(seconds * i / count)}-${at(seconds * (i + 1) / count)}s`);
+    }
+
+    function videoSeconds(target, raw) {
+        return Number(videoDurationFor(target === 'generic' ? 'generic' : 'flow', raw));
+    }
+
+    // Shared by the video and still prompts so both describe the same moment.
+    function videoParts(personaStyle, placeInfo, visual, options) {
         const persona = VIDEO_PERSONA_SHOTS[personaStyle] || VIDEO_PERSONA_SHOTS['Local Guide'];
+        const flow = options.target === 'flow';
+        const mode = flow ? 'flow' : 'anon';
+        const me = normalizeCharacterTag(options.character);
+        const brief = visual || {};
+        const info = placeInfo || {};
+        const locality = videoLocality(info);
+        const fill = text => String(text || '')
+            .replace(/\{me\}/g, me)
+            .replace(/\{signature\}/g, brief.signature || persona.signature)
+            .replace(/\{reaction\}/g, VIDEO_REACTIONS[options.sentiment] || VIDEO_REACTIONS.Positive);
+        const pick = field => (field && typeof field === 'object' && !Array.isArray(field) ? field[mode] : field);
+        return {
+            persona, flow, me, brief, info, fill, pick,
+            setting: [videoVenuePhrase(info), locality ? `in ${locality}` : ''].filter(Boolean).join(' '),
+            aspect: videoAspect(options.videoAspect, options.aspectRatio, flow),
+            seconds: videoSeconds(options.target, options.duration)
+        };
+    }
+
+    function composeVideoPrompt(personaStyle, placeInfo, imagePrompt, visual, options) {
+        const { persona, flow, me, brief, info, fill, pick, setting, aspect, seconds } = videoParts(personaStyle, placeInfo, visual, options);
         const mood = VIDEO_MOOD_HINTS[options.sentiment] || VIDEO_MOOD_HINTS.Positive;
         const grade = VIDEO_GRADE_HINTS[options.imageStyle] || VIDEO_GRADE_HINTS.photorealistic;
-        const { ratio, framing } = videoAspect(options.aspectRatio);
-        const info = placeInfo || {};
+        // A rating is a number with no visual; a review count is a crowd -
+        // except in a negative take, whose dressing is the empty room.
+        const crowd = Number(info.reviewCount) >= 500 && options.sentiment !== 'Negative'
+            ? 'busy, people moving through the frame' : '';
 
-        const locality = videoLocality(info);
-        const setting = [videoVenuePhrase(info), locality ? `in ${locality}` : ''].filter(Boolean).join(' ');
-        // A rating is a number with no visual; a review count is a crowd.
-        const crowd = Number(info.reviewCount) >= 500 ? 'busy, people moving through the frame' : '';
-
-        const lines = [`${persona.hook} ${setting}.`, ''];
+        const lines = [`${fill(pick(persona.hook))} ${setting}: one continuous ${seconds}-second shot.`, ''];
         const add = (label, value) => {
             const v = cleanVideoText(value).replace(/[.,;\s]+$/, '');
             if (v) lines.push(`${label}: ${v}.`);
         };
 
-        add('Scene', [videoSceneBed(imagePrompt, info, persona), mood.dressing, crowd].filter(Boolean).join('; '));
-        add('Subject', persona.subject);
-        add('Camera', `${persona.camera}${mood.pace}. Rig: ${persona.rig}`);
-        add('Action', persona.action);
+        if (flow) {
+            add('Character', `${me}, ${persona.character}, in their own saved look. Keep ${me} identical to the saved Flow character in every frame - same face, hair, build and clothes`);
+        }
+        add('Setting', [videoSceneBed(imagePrompt, info, persona, brief), mood.dressing, crowd].filter(Boolean).join('; '));
+        if (!flow) add('Subject', persona.subject);
+        add('Camera', `${fill(pick(persona.camera))}${mood.pace}. Rig: ${fill(pick(persona.rig))}`);
+
+        const windows = beatWindows(seconds, 4);
+        lines.push('Timeline:');
+        pick(persona.beats).forEach((beat, i) => lines.push(`${windows[i]}: ${fill(beat)}.`));
+
         add('Lighting', grade);
-        add('Audio', persona.speaks && options.languageMode === 'en' ? `${persona.audio}, spoken in English`
-            : persona.speaks && options.languageMode === 'local' ? `${persona.audio}, spoken in the local language of the location`
-            : persona.audio);
+
+        const line = brief.spokenLine;
+        let audio = persona.audio;
+        if (flow) {
+            audio += options.dialogue && line
+                ? `. At ${windows[3]} ${me} says: "${line}" - natural delivery, no subtitles`
+                : ', no dialogue';
+        } else if (persona.speaks && options.dialogue) {
+            audio += line
+                ? `; the traveler says "${line}" to camera, low in the mix, not lip-synced`
+                : `; the traveler says one short unscripted line to camera, low in the mix, not lip-synced${options.languageMode === 'en' ? ', spoken in English'
+                    : options.languageMode === 'local' ? ', spoken in the local language of the location' : ''}`;
+        } else {
+            audio += ', no dialogue';
+        }
+        add('Audio', audio);
 
         lines.push('');
-        lines.push(`Single continuous 8-second take, no cuts. ${framing}`);
-        lines.push(`Avoid: ${VIDEO_BASE_AVOID.concat(persona.avoid).join(', ')}.`);
-        lines.push(`Set in your video tool: aspect ${ratio}${ratio === options.aspectRatio ? '' : ` (nearest supported to ${options.aspectRatio})`}, duration 8s, and paste the Avoid line into the negative-prompt field.`);
-        return lines.join('\n');
+        lines.push(`Format: ${aspect.ratio}, ${seconds} seconds, one continuous take with no cuts. ${aspect.framing}`);
+        const avoid = VIDEO_BASE_AVOID.concat(persona.avoid, flow ? ['face or clothes changing between frames'] : []);
+        lines.push(`Avoid: ${avoid.join(', ')}.`);
+
+        return { text: lines.join('\n'), ratio: aspect.ratio, seconds };
+    }
+
+    // The opening frame of the Flow video as a still: generate it in Flow with
+    // the saved character, then start the video from it (Frames to Video) so
+    // the face, outfit and place are locked in before anything moves.
+    function composeCharacterStill(personaStyle, placeInfo, imagePrompt, visual, options) {
+        const { persona, me, brief, info, fill, setting, aspect } = videoParts(personaStyle, placeInfo, visual, options);
+        const expression = STILL_EXPRESSIONS[options.sentiment] || STILL_EXPRESSIONS.Positive;
+        const style = IMAGE_STYLE_HINTS[options.imageStyle] || IMAGE_STYLE_HINTS.photorealistic;
+        const orientation = aspect.ratio === '16:9' ? 'Horizontal 16:9 frame' : 'Vertical 9:16 frame';
+        return [
+            `${fill(persona.still)}, ${expression}.`,
+            `Location: ${setting}; ${videoSceneBed(imagePrompt, info, persona, brief)}.`,
+            `${style}.`,
+            `Chest-height 35mm perspective, ${me} in sharp focus with natural skin texture, the place clearly readable behind.`,
+            `${orientation}.`,
+            `Keep ${me} exactly as the saved character - same face, hair, build and clothes. ${IMAGE_GUARD}`
+        ].map(cleanVideoText).join(' ');
+    }
+
+    function currentVideoOptions() {
+        return {
+            sentiment: sentimentSelect.value,
+            imageStyle: imageStyleSelect.value,
+            aspectRatio: aspectRatioSelect.value,
+            languageMode: languageModeSelect.value,
+            target: videoTargetSelect.value,
+            duration: videoDurationSelect.value,
+            videoAspect: videoAspectSelect.value,
+            character: flowCharacterInput.value,
+            dialogue: videoDialogueInput.checked
+        };
     }
 
     // Derived, so it is rebuilt whenever an input changes - except once the user
     // has typed into it, which the Rebuild button is the way out of.
     function refreshVideoPrompt() {
-        if (videoPromptDirty) return;
         const variant = currentVariants[activeVariantIndex];
-        videoPromptOutput.value = (currentPlaceInfo && variant)
-            ? composeVideoPrompt(personaStyleSelect.value, currentPlaceInfo, promptOutput.value, {
-                sentiment: sentimentSelect.value,
-                imageStyle: imageStyleSelect.value,
-                aspectRatio: aspectRatioSelect.value,
-                languageMode: languageModeSelect.value
-            })
-            : '';
+        const place = resultsPlaceInfo || currentPlaceInfo;
+        const ready = Boolean(place && variant);
+        const options = currentVideoOptions();
+        const flow = options.target === 'flow';
+        const video = ready
+            ? composeVideoPrompt(personaStyleSelect.value, place, promptOutput.value, currentVisual, options)
+            : null;
+
+        if (!videoPromptDirty) videoPromptOutput.value = video ? video.text : '';
+        if (!characterStillDirty) {
+            characterStillOutput.value = video && flow
+                ? composeCharacterStill(personaStyleSelect.value, place, promptOutput.value, currentVisual, options)
+                : '';
+        }
+
         videoPromptContainer.classList.toggle('hidden', !videoPromptOutput.value);
+        characterStillContainer.classList.toggle('hidden', !flow || !characterStillOutput.value);
+        videoSettingsNote.textContent = !video ? ''
+            : flow ? `Set Google Flow to ${video.ratio} · ${video.seconds} s. ${normalizeCharacterTag(options.character)} is your saved Flow character.`
+            : `Set your video tool to ${video.ratio} · ${video.seconds} s, and paste the Avoid line into its negative-prompt field.`;
     }
+
     async function generateImageViaGemini(apiKey, promptText, options) {
         // Tolerate the "models/<id>" form so a value copied straight out of the
         // Gemini docs still resolves.
         const model = ((options.imageModel || '').trim() || GEMINI_DEFAULT_IMAGE_MODEL).replace(/^models\//, '');
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-        const aspectHint = options.aspectRatio ? `Aspect ratio: ${options.aspectRatio}.` : '';
-        const sizeHint = options.imageQuality ? `Output size: ${options.imageQuality}.` : '';
-        const searchHint = options.useWebGrounding ? 'Use Google Search grounding for factual environment details.' : '';
-        const imageSearchHint = options.useImageGrounding ? 'Use image search grounding for visual references, but avoid people sourced from search.' : '';
         const references = options.referenceImages || [];
-        const refHint = references.length
-            ? 'Use the supplied reference photographs for the venue\'s real appearance, materials and layout. Do not reproduce recognisable faces.'
-            : '';
-
-        const fullPrompt = `${promptText}. ${aspectHint} ${sizeHint} ${searchHint} ${imageSearchHint} ${refHint}`.replace(/\s+/g, ' ').trim();
+        const hints = [];
+        if (options.aspectRatio) hints.push(`Aspect ratio ${options.aspectRatio}.`);
+        if (options.useWebGrounding) hints.push('Use Google Search grounding for factual details of this place.');
+        if (options.useImageGrounding) hints.push('Use image search grounding for visual references, but do not include people sourced from search.');
+        if (references.length) hints.push(REFERENCE_HINT);
+        const fullPrompt = collapseSpace([promptText, ...hints].join(' '));
 
         const parts = [{ text: fullPrompt }];
         for (const ref of references) {
@@ -1504,7 +2308,7 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
         }
 
         const payload = {
-            contents: [{ parts }],
+            contents: [{ role: 'user', parts }],
             generationConfig: {
                 responseModalities: ['Image'],
                 imageConfig: {
@@ -1521,17 +2325,28 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
             payload.tools = [{ googleSearch: { searchTypes } }];
         }
 
-        const data = await withRetry(async () => {
+        const send = body => withRetry(async () => {
             const response = await fetchOrThrow(endpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
+                body: JSON.stringify(body)
             });
             if (!response.ok) throw await httpError(response, `Gemini image request failed for model "${model}"`);
             return response.json();
         }, options.onRetry);
 
-        const responseParts = data?.candidates?.[0]?.content?.parts || [];
+        let data;
+        try {
+            data = await send(payload);
+        } catch (error) {
+            // Older image models predate imageSize; drop it rather than fail.
+            if (error.status !== 400 || !/image_?size/i.test(error.message || '')) throw error;
+            const { imageSize: _size, ...imageConfig } = payload.generationConfig.imageConfig;
+            data = await send({ ...payload, generationConfig: { ...payload.generationConfig, imageConfig } });
+        }
+
+        const candidate = data?.candidates?.[0];
+        const responseParts = candidate?.content?.parts || [];
         for (const part of responseParts) {
             const inlineData = part.inlineData || part.inline_data;
             if (inlineData?.data) {
@@ -1539,13 +2354,18 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
                 return base64ToBlob(inlineData.data, mimeType);
             }
         }
-        throw new Error(`No image returned from Gemini model "${model}".`);
+        const reason = data?.promptFeedback?.blockReason
+            || (candidate?.finishReason && candidate.finishReason !== 'STOP' ? candidate.finishReason : '');
+        throw new Error(`No image returned from Gemini model "${model}"${reason ? ` (${reason})` : ''}.`);
     }
 
     // ---------- Provider: OpenAI / compatible ----------
-    function buildChatPayload(model, temperature, placeInfo, options) {
+    // JSON mode is only requested where it is known to be understood: an
+    // unknown field on the Copilot proxy could fail as a 5xx, which is retried
+    // rather than shed, and the prompt already pins the output to JSON.
+    function buildChatPayload(model, temperature, placeInfo, options, { jsonMode = true } = {}) {
         const systemPrompt = buildReviewSystemPrompt(options) +
-            '\n\nIMPORTANT: Reply ONLY with a single valid JSON object. No prose before or after. No markdown code fences. Start your output with "{" and end with "}".';
+            '\n\nReply ONLY with a single valid JSON object. No prose before or after, no markdown code fences. Start with "{" and end with "}".';
         const userPrompt = buildReviewUserPrompt(placeInfo, options, { includeImagePrompt: options.enableImages });
 
         const payload = {
@@ -1556,14 +2376,22 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
             ],
             temperature
         };
+        if (jsonMode) payload.response_format = { type: 'json_object' };
         const effort = THINKING_EFFORT[options.thinkingLevel];
         if (effort) payload.reasoning_effort = effort;
         return payload;
     }
 
-    function stripReasoning(payload) {
-        const { reasoning_effort, ...rest } = payload;
-        return rest;
+    // Shed in this order: reasoning_effort is the knob non-reasoning models
+    // reject, JSON mode the one some compatible servers lack, and temperature
+    // the one reasoning models (o-series, gpt-5) reject when it is not 1.
+    function chatKnobs(payload) {
+        return [
+            { id: `reasoning:${payload.reasoning_effort || ''}`, pattern: /reasoning/i, drop: p => withoutKey(p, 'reasoning_effort') },
+            { id: 'json', pattern: /response_format|json_object|json mode|json_schema/i, drop: p => withoutKey(p, 'response_format') },
+            { id: 'temperature', pattern: /temperature/i, drop: p => withoutKey(p, 'temperature') }
+        ].filter(knob => (knob.id !== 'reasoning:' || 'reasoning_effort' in payload)
+            && (knob.id !== 'json' || 'response_format' in payload));
     }
 
     // Endpoints disagree on where the text lives; check the common shapes.
@@ -1587,30 +2415,34 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
         if (!text || !text.trim()) throw new Error(`${label} returned empty response.`);
         const thoughts = extractChatThoughts(data);
         try {
-            return { variants: normalizeReviewResult(tryParseJsonText(text)), thoughts };
+            return { ...normalizeReviewResult(tryParseJsonText(text)), thoughts };
         } catch (_) {
             // A model that ignored the JSON instruction still wrote a review.
-            return { variants: [{ review: text.trim(), rating: null, imagePrompt: '' }], thoughts };
+            return { variants: [{ review: text.trim(), rating: null, imagePrompt: '' }], visual: normalizeVisual(null), thoughts };
         }
     }
 
     async function generateReviewViaOpenAI(apiKey, baseUrl, model, temperature, placeInfo, options) {
-        const data = await postJsonSheddingThinking(
+        const payload = buildChatPayload(model, temperature, placeInfo, options);
+        const data = await postJsonAdaptive(
             `${baseUrl}/chat/completions`,
             { 'Authorization': `Bearer ${apiKey}` },
-            buildChatPayload(model, temperature, placeInfo, options),
-            stripReasoning
+            payload,
+            chatKnobs(payload),
+            `${baseUrl}|${model}`
         );
         return parseChatResponse(data, 'OpenAI endpoint');
     }
 
     // ---------- Provider: Copilot Proxy ----------
     async function generateReviewViaCopilot(apiKey, model, temperature, placeInfo, options) {
-        const data = await postJsonSheddingThinking(
+        const payload = buildChatPayload(model, temperature, placeInfo, options, { jsonMode: false });
+        const data = await postJsonAdaptive(
             `${COPILOT_BASE_URL}/chat`,
             { 'Authorization': `Bearer ${apiKey}` },
-            buildChatPayload(model, temperature, placeInfo, options),
-            stripReasoning
+            payload,
+            chatKnobs(payload),
+            `copilot|${model}`
         );
         return parseChatResponse(data, 'Copilot proxy');
     }
@@ -1731,8 +2563,9 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
 
         if (references.length) {
             try {
+                const editPayload = { ...payload, prompt: `${REFERENCE_HINT} ${payload.prompt}` };
                 return await extractOpenAIImageBlob(
-                    await requestOpenAIImageEdit(apiKey, baseUrl, payload, references, options.onRetry));
+                    await requestOpenAIImageEdit(apiKey, baseUrl, editPayload, references, options.onRetry));
             } catch (error) {
                 console.warn('Image edit with references failed, falling back to text-only:', error.message);
             }
@@ -1766,15 +2599,18 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
     }
 
     // ---------- Helpers ----------
-    async function blobToBase64(blob) {
-        const buffer = await blob.arrayBuffer();
-        const bytes = new Uint8Array(buffer);
-        let binary = '';
-        const chunkSize = 0x8000;
-        for (let i = 0; i < bytes.length; i += chunkSize) {
-            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
-        }
-        return btoa(binary);
+    // FileReader encodes natively, off the JS string-building path - noticeably
+    // faster for multi-megabyte 2K/4K renders and reference photos.
+    function blobToBase64(blob) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+                const url = String(reader.result || '');
+                resolve(url.slice(url.indexOf(',') + 1));
+            };
+            reader.onerror = () => reject(reader.error || new Error('Could not read file.'));
+            reader.readAsDataURL(blob);
+        });
     }
 
     async function uploadImageToImgBB(blob) {
@@ -1797,16 +2633,12 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
         };
     }
 
+    // One typed array instead of hundreds of 512-byte slices and boxed arrays.
     function base64ToBlob(base64, mimeType) {
-        const byteCharacters = atob(base64);
-        const byteArrays = [];
-        for (let offset = 0; offset < byteCharacters.length; offset += 512) {
-            const slice = byteCharacters.slice(offset, offset + 512);
-            const byteNumbers = new Array(slice.length);
-            for (let i = 0; i < slice.length; i++) byteNumbers[i] = slice.charCodeAt(i);
-            byteArrays.push(new Uint8Array(byteNumbers));
-        }
-        return new Blob(byteArrays, { type: mimeType });
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return new Blob([bytes], { type: mimeType });
     }
 
     // Runs at most `limit` tasks at once and never rejects: each slot reports
@@ -1829,7 +2661,8 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
     }
 
     // Re-encoding through a canvas drops EXIF, GPS and any generator tags. Falls
-    // back to the original blob rather than losing the image on a decode error.
+    // back to the original blob rather than losing the image on a decode error,
+    // and says so, so the slot never claims a strip that did not happen.
     async function stripImageMetadata(blob) {
         try {
             const bitmap = await createImageBitmap(blob);
@@ -1839,21 +2672,31 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
             canvas.getContext('2d').drawImage(bitmap, 0, 0);
             bitmap.close();
             const cleaned = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-            return cleaned && cleaned.size ? cleaned : blob;
+            return cleaned && cleaned.size ? { blob: cleaned, stripped: true } : { blob, stripped: false };
         } catch (_) {
-            return blob;
+            return { blob, stripped: false };
         }
     }
 
     // Photos scraped off the Maps page, downloaded and inlined as references.
+    // Cached by URL: a re-render or a second generation for the same place
+    // reuses them instead of downloading them all again.
+    const placePhotoCache = new Map();
+
     async function fetchPlacePhotos(urls, limit) {
         const picked = (urls || []).slice(0, limit);
         const results = await runWithLimit(3, picked.map(url => async () => {
+            if (placePhotoCache.has(url)) return placePhotoCache.get(url);
             const response = await fetch(url);
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const blob = await response.blob();
             if (!blob.size) throw new Error('empty');
-            return { mimeType: blob.type || 'image/jpeg', data: await blobToBase64(blob) };
+            const ref = { mimeType: blob.type || 'image/jpeg', data: await blobToBase64(blob) };
+            placePhotoCache.set(url, ref);
+            if (placePhotoCache.size > PLACE_PHOTO_CACHE_LIMIT) {
+                placePhotoCache.delete(placePhotoCache.keys().next().value);
+            }
+            return ref;
         }));
         return results.filter(r => r.ok).map(r => r.value);
     }
@@ -1871,6 +2714,66 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
         generationHistory = generationHistory.slice(0, HISTORY_LIMIT);
         chrome.storage.local.set({ [HISTORY_STORAGE_KEY]: generationHistory });
         renderHistory();
+    }
+
+    // Entries keep the image prompt, visual brief and the place facts the video
+    // prompt needs, so Load brings back the whole result, not just the text.
+    // Entries saved before that only have the review, and load as before.
+    function loadHistoryEntry(entry) {
+        clearResults();
+        currentVariants = [{
+            review: entry.review,
+            rating: entry.rating || null,
+            imagePrompt: entry.imagePrompt || ''
+        }];
+        currentVisual = entry.visual || null;
+        // Older entries carry only the name; one that names the place on the
+        // map is taken to be that place rather than flagged as elsewhere.
+        const sameNameAsMap = !entry.placeInfo && currentPlaceInfo && entry.place === currentPlaceInfo.name;
+        resultsPlaceInfo = entry.placeInfo || (sameNameAsMap ? currentPlaceInfo : entry.place ? { name: entry.place } : null);
+        resultsPlaceKey = placeKeyOf(resultsPlaceInfo);
+        renderVariants();
+        reviewOutputContainer.style.display = 'block';
+        promptOutputContainer.style.display = entry.imagePrompt ? 'block' : 'none';
+        resultsCard.classList.remove('hidden');
+        if (entry.imagePrompt) setImageContext(historyImageContext(resultsPlaceInfo));
+        syncStaleResults();
+        resultsCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function setImageContext(ctx) {
+        lastImageContext = ctx;
+        regenerateImagesBtn.classList.toggle('hidden', !ctx);
+    }
+
+    function placeSlugOf(name) {
+        return String(name || 'place').replace(/[^a-z0-9]/gi, '_').toLowerCase();
+    }
+
+    // Lets "Re-render Images" draw a loaded entry's prompt with the current
+    // image settings. Photos from the map are only references when the entry
+    // is for the place the map shows; uploaded references always apply.
+    function historyImageContext(info) {
+        const provider = providerSelect.value;
+        if (provider === 'copilot') return null;
+        const options = buildOptions(provider, true);
+        const samePlace = Boolean(info && currentPlaceInfo && placeKeyOf(info) === placeKeyOf(currentPlaceInfo));
+        options.usePlacePhotos = options.usePlacePhotos && samePlace;
+        options.shots = currentVisual ? currentVisual.shots : [];
+        return {
+            provider,
+            geminiKey: apiKeyInput.value.trim(),
+            openaiKey: openaiApiKeyInput.value.trim(),
+            baseUrl: getOpenaiBaseUrl(),
+            options,
+            placeSlug: placeSlugOf(info && info.name)
+        };
+    }
+
+    function placeSnapshot(info) {
+        if (!info) return null;
+        const { name, address, category, reviewCount, priceLevel } = info;
+        return { name, address, category, reviewCount, priceLevel };
     }
 
     // Feeds the last few reviews back as negative examples so the model stops
@@ -1923,11 +2826,7 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
             reuseBtn.textContent = 'Load';
             reuseBtn.style.background = '#e8eaed';
             reuseBtn.style.color = '#202124';
-            reuseBtn.onclick = () => {
-                reviewOutput.value = entry.review;
-                resultsCard.classList.remove('hidden');
-                reviewOutputContainer.style.display = 'block';
-            };
+            reuseBtn.onclick = () => loadHistoryEntry(entry);
 
             buttons.appendChild(copyBtn);
             buttons.appendChild(reuseBtn);
@@ -2066,7 +2965,9 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
         uploadBtn.onclick = () => runImgbbUpload(slot, blob, uploadBtn);
         slot.buttons.appendChild(uploadBtn);
 
-        slot.status.textContent = options.stripMetadata ? 'Ready · metadata stripped' : 'Ready';
+        slot.status.textContent = !options.stripMetadata ? 'Ready'
+            : options.stripped ? 'Ready · metadata stripped'
+            : 'Ready · metadata could not be stripped; original kept';
 
         if (options.autoDownloadImages) download();
         if (options.uploadToImgbb) runImgbbUpload(slot, blob, uploadBtn);
@@ -2125,8 +3026,10 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
             const raw = provider === 'openai'
                 ? await generateImageViaOpenAI(openaiKey, baseUrl, prompt, slotOptions)
                 : await generateImageViaGemini(geminiKey, prompt, slotOptions);
-            const blob = slotOptions.stripMetadata ? await stripImageMetadata(raw) : raw;
-            attachImageActions(slot, blob, `Maps_${placeSlug}_${index + 1}.png`, slotOptions);
+            const { blob, stripped } = slotOptions.stripMetadata
+                ? await stripImageMetadata(raw)
+                : { blob: raw, stripped: false };
+            attachImageActions(slot, blob, `Maps_${placeSlug}_${index + 1}.png`, { ...slotOptions, stripped });
         } catch (err) {
             console.error('Image gen error:', err);
             // A src-less <img> renders as a broken-image glyph, so hide it.
@@ -2225,9 +3128,12 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
         if (provider === 'copilot' && !copilotKey) return showError('Please enter your Copilot Proxy API Key.');
 
         const options = buildOptions(provider, enableImages);
+        const place = currentPlaceInfo;
 
+        generating = true;
         generateBtn.disabled = true;
         loader.style.display = 'block';
+        loader.textContent = `Writing the review with ${({ gemini: 'Gemini', openai: 'OpenAI', copilot: 'Copilot Proxy' })[provider] || 'AI'}…`;
         resultsCard.classList.add('hidden');
         staleResultsBanner.classList.add('hidden');
         statusMessage.classList.add('hidden');
@@ -2235,20 +3141,28 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
         promptOutput.value = '';
         videoPromptOutput.value = '';
         videoPromptDirty = false;
+        characterStillOutput.value = '';
+        characterStillDirty = false;
         thoughtsOutput.value = '';
         thoughtsContainer.classList.add('hidden');
+
+        // Reference photos do not depend on the review, so they download while
+        // the model writes instead of after it.
+        const referencesReady = enableImages
+            ? collectReferenceImages(options).catch(() => [])
+            : Promise.resolve([]);
 
         try {
             let result;
             if (provider === 'gemini') {
-                result = await generateReviewViaGemini(geminiKey, currentPlaceInfo, options);
+                result = await generateReviewViaGemini(geminiKey, place, options);
             } else if (provider === 'copilot') {
                 const temperature = parseFloat(copilotTemperatureInput.value);
                 result = await generateReviewViaCopilot(
                     copilotKey,
                     copilotModelSelect.value || COPILOT_DEFAULT_MODEL,
                     isNaN(temperature) ? 0.2 : temperature,
-                    currentPlaceInfo,
+                    place,
                     options
                 );
             } else {
@@ -2258,16 +3172,20 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
                     getOpenaiBaseUrl(),
                     openaiModelSelect.value || OPENAI_DEFAULT_MODEL,
                     isNaN(temperature) ? 0.7 : temperature,
-                    currentPlaceInfo,
+                    place,
                     options
                 );
             }
 
             currentVariants = result.variants;
-            resultsPlaceKey = placeKeyOf(currentPlaceInfo);
+            currentVisual = result.visual || null;
+            resultsPlaceInfo = place;
+            resultsPlaceKey = placeKeyOf(place);
             renderVariants();
             reviewOutputContainer.style.display = 'block';
             resultsCard.classList.remove('hidden');
+            // A manual re-scan while the model wrote may have moved the card on.
+            syncStaleResults();
 
             if (result.thoughts) {
                 thoughtsOutput.value = result.thoughts;
@@ -2281,9 +3199,12 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
 
             addToHistory({
                 at: Date.now(),
-                place: currentPlaceInfo.name,
+                place: place.name,
                 review: currentVariants[0].review,
-                rating: currentVariants[0].rating
+                rating: currentVariants[0].rating,
+                imagePrompt: currentVariants[0].imagePrompt || '',
+                visual: currentVisual,
+                placeInfo: placeSnapshot(place)
             });
 
             const copied = await copyToClipboard(currentVariants[0].review);
@@ -2295,24 +3216,28 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
             const promptText = currentVariants[activeVariantIndex].imagePrompt;
             if (enableImages && promptText) {
                 promptOutputContainer.style.display = 'block';
-                options.referenceImages = await collectReferenceImages(options);
-                lastImageContext = {
+                loader.textContent = 'Preparing reference photos…';
+                options.referenceImages = await referencesReady;
+                options.shots = currentVisual ? currentVisual.shots : [];
+                setImageContext({
                     provider, geminiKey, openaiKey,
                     baseUrl: getOpenaiBaseUrl(),
                     options,
-                    placeSlug: currentPlaceInfo.name.replace(/[^a-z0-9]/gi, '_').toLowerCase()
-                };
+                    placeSlug: placeSlugOf(place.name)
+                });
                 await renderImages(promptText);
             } else {
                 promptOutputContainer.style.display = 'none';
-                lastImageContext = null;
+                setImageContext(null);
             }
         } catch (error) {
             showError('Failed to generate: ' + error.message);
         } finally {
+            generating = false;
             generateBtn.disabled = false;
             loader.style.display = 'none';
             updateProviderVisibility();
+            settlePendingPlace();
         }
     });
 
@@ -2380,22 +3305,30 @@ Task: Write ${count === 1 ? 'one authentic, human-like' : `${count} distinct aut
     }
 
     // ---------- Video prompt ----------
-    // The scene bed comes from the image prompt, so an edit there should carry
-    // through to the video prompt the same way it carries through to the images.
+    // Without a visual brief the scene bed comes from the image prompt, so an
+    // edit there carries through to the video the same way it does to images.
     promptOutput.addEventListener('input', refreshVideoPrompt);
 
     videoPromptOutput.addEventListener('input', () => { videoPromptDirty = true; });
+    characterStillOutput.addEventListener('input', () => { characterStillDirty = true; });
 
     rebuildVideoPromptBtn.addEventListener('click', () => {
         videoPromptDirty = false;
+        characterStillDirty = false;
         refreshVideoPrompt();
         rebuildVideoPromptBtn.textContent = 'Rebuilt';
         setTimeout(() => rebuildVideoPromptBtn.textContent = 'Rebuild', 1500);
     });
 
-    copyVideoPromptBtn.addEventListener('click', async () => {
-        const copied = await copyToClipboard(videoPromptOutput.value);
-        copyVideoPromptBtn.textContent = copied ? 'Copied!' : 'Copy failed';
-        setTimeout(() => copyVideoPromptBtn.textContent = 'Copy Video Prompt', 2000);
-    });
+    function wireCopyButton(button, source, label) {
+        button.addEventListener('click', async () => {
+            const copied = await copyToClipboard(source.value);
+            button.textContent = copied ? 'Copied!' : 'Copy failed';
+            setTimeout(() => button.textContent = label, 2000);
+        });
+    }
+
+    wireCopyButton(copyVideoPromptBtn, videoPromptOutput, 'Copy Video Prompt');
+    wireCopyButton(copyCharacterStillBtn, characterStillOutput, 'Copy Still Prompt');
+    wireCopyButton(copyImagePromptBtn, promptOutput, 'Copy Image Prompt');
 });

@@ -4,7 +4,10 @@ const { isMapsUrl } = self.MapsUrl;
 
 const DEFAULT_TITLE = 'Open Maps AI Review';
 const OFF_MAPS_TITLE = 'Maps AI Review works on Google Maps only';
-const KEEP_OPEN_KEY = 'keepPanelOpen';
+// A new key on purpose: the old `keepPanelOpen` defaulted to true, and a stored
+// true from that era would otherwise keep the panel pinned to every tab.
+const KEEP_OPEN_KEY = 'keepPanelOnAllTabs';
+const LEGACY_KEEP_OPEN_KEY = 'keepPanelOpen';
 
 // Must match manifest.json's side_panel.default_path. Chrome stores tab-scoped
 // options verbatim: a per-tab entry does NOT inherit the manifest path, and
@@ -13,20 +16,25 @@ const KEEP_OPEN_KEY = 'keepPanelOpen';
 // carries the path, even when only `enabled` is actually changing.
 const SIDE_PANEL_PATH = 'sidepanel.html';
 
-// chrome.sidePanel.open() requires a user gesture, so a panel closed by
-// leaving Maps cannot be reopened programmatically on the way back - the user
-// would have to click the toolbar icon again. Keeping it enabled everywhere
-// (the panel itself explains when the tab is not Maps) avoids that dead end.
-// The old close-on-leave behaviour is still available via the setting.
-let keepPanelOpen = true;
+// Default: the panel exists only on Google Maps tabs. It is a tab-scoped panel,
+// so switching to any other tab hides it and switching back shows it again
+// (Chrome restores a tab-scoped panel that was open). Navigating the Maps tab
+// itself away from Maps closes it; reopening then needs a toolbar click,
+// because sidePanel.open() requires a user gesture.
+// The opt-in setting keeps the panel enabled on every tab instead.
+let keepPanelOpen = false;
+// The toolbar click must act synchronously, before the read below may have
+// finished on a worker the click itself woke up.
+let settingsLoaded = false;
 
 // Read once per service worker lifetime. Handlers await this instead of a
 // bare boot() call so waking the worker never touches the panel - see below.
 const settingsReady = (async () => {
     try {
         const stored = await chrome.storage.local.get([KEEP_OPEN_KEY]);
-        if (typeof stored[KEEP_OPEN_KEY] === 'boolean') keepPanelOpen = stored[KEEP_OPEN_KEY];
+        keepPanelOpen = stored[KEEP_OPEN_KEY] === true;
     } catch (_) {}
+    settingsLoaded = true;
 })();
 
 // Fast path only, to skip the getOptions round trip on repeated navigations
@@ -92,6 +100,9 @@ async function applyGlobalDefault() {
 async function boot() {
     await settingsReady;
     try {
+        await chrome.storage.local.remove(LEGACY_KEEP_OPEN_KEY);
+    } catch (_) {}
+    try {
         // The panel still only *opens* from a Maps tab; see the click handler.
         await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
     } catch (_) {}
@@ -105,7 +116,7 @@ chrome.runtime.onStartup.addListener(boot);
 
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes[KEEP_OPEN_KEY]) return;
-    keepPanelOpen = changes[KEEP_OPEN_KEY].newValue !== false;
+    keepPanelOpen = changes[KEEP_OPEN_KEY].newValue === true;
     // Every cached decision was made under the old setting.
     appliedState.clear();
     applyGlobalDefault().then(syncAllTabs);
@@ -136,11 +147,11 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     appliedState.delete(tabId);
 });
 
-function flashOffMapsHint(tabId) {
+function flashHint(tabId, title) {
     try {
         chrome.action.setBadgeBackgroundColor({ tabId, color: '#d93025' });
         chrome.action.setBadgeText({ tabId, text: '!' });
-        chrome.action.setTitle({ tabId, title: OFF_MAPS_TITLE });
+        chrome.action.setTitle({ tabId, title });
         setTimeout(() => {
             chrome.action.setBadgeText({ tabId, text: '' });
             chrome.action.setTitle({ tabId, title: DEFAULT_TITLE });
@@ -148,22 +159,49 @@ function flashOffMapsHint(tabId) {
     } catch (_) {}
 }
 
+// open() failed because this tab had no usable panel yet - only possible in
+// the Maps-only mode, in the moment before applyPanelState reached the tab.
+// Write the options; the gesture is spent by now, so the retry may be refused,
+// in which case the badge asks for a second click, which will work.
+async function recoverOpen(tabId, error) {
+    await settingsReady;
+    if (keepPanelOpen) {
+        console.error(error);
+        return;
+    }
+    try {
+        await chrome.sidePanel.setOptions({ tabId, path: SIDE_PANEL_PATH, enabled: true });
+        appliedState.set(tabId, true);
+        await chrome.sidePanel.open({ tabId });
+    } catch (_) {
+        flashHint(tabId, 'Click again to open Maps AI Review');
+    }
+}
+
 chrome.action.onClicked.addListener((tab) => {
     if (!tab || typeof tab.id !== 'number') return;
 
     if (!isMapsUrl(tab.url)) {
-        flashOffMapsHint(tab.id);
+        flashHint(tab.id, OFF_MAPS_TITLE);
         return;
     }
 
     // Nothing here is awaited: sidePanel.open() must run inside the click's
     // user-gesture window, and awaiting anything first breaks that chain - which
-    // rules out the getOptions check used above. Writing the options outright is
-    // the safe side of that trade: without a path on this tab open() fails, and
-    // re-navigating a panel the user is deliberately (re)opening costs nothing.
-    if (appliedState.get(tab.id) !== true) {
+    // rules out the getOptions check used above.
+    // Maps-only mode: writing the tab's options outright is the safe side of
+    // that trade - without a path on this tab open() fails, and re-navigating a
+    // panel the user is deliberately (re)opening costs nothing.
+    // Keep-open mode must NOT write them: any tab-scoped entry, even one with
+    // the global path, is a separate panel instance that Chrome hides on every
+    // other tab, and Chrome offers no way to remove it again. The global panel
+    // it relies on is always enabled with a path, so open() needs no help.
+    // Before the setting has loaded (a click that woke the worker) the mode is
+    // unknown, so nothing is written; boot and applyPanelState have long since
+    // given every Maps tab its options, and recoverOpen covers the rest.
+    if (settingsLoaded && !keepPanelOpen && appliedState.get(tab.id) !== true) {
         chrome.sidePanel.setOptions({ tabId: tab.id, path: SIDE_PANEL_PATH, enabled: true });
         appliedState.set(tab.id, true);
     }
-    chrome.sidePanel.open({ tabId: tab.id }).catch((error) => console.error(error));
+    chrome.sidePanel.open({ tabId: tab.id }).catch((error) => recoverOpen(tab.id, error));
 });

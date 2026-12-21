@@ -308,13 +308,51 @@
             padding: 6px;
             font-size: 12px;
         }
+        .button-row {
+            display: flex;
+            gap: 6px;
+            margin-top: 8px;
+        }
+        .button-row button {
+            width: auto;
+            flex: 1;
+        }
+        button.secondary {
+            background-color: #5f6368;
+        }
+        button.secondary:hover {
+            background-color: #4a4e52;
+        }
+        button.tonal {
+            background: #e8eaed;
+            color: #202124;
+        }
+        button.tonal:hover {
+            background: #dadce0;
+        }
+        .settings-note {
+            font-size: 12px;
+            color: #1967d2;
+            background: #e8f0fe;
+            border-radius: 4px;
+            padding: 6px 8px;
+            margin: 6px 0 0;
+        }
+        .settings-note:empty {
+            display: none;
+        }
+        .shortcut {
+            font-weight: 400;
+            opacity: 0.8;
+            font-size: 11px;
+        }
     </style>
 </head>
 <body>
     <h2>AI Review Generator</h2>
 
     <div class="card">
-        <button class="accordion">API Settings</button>
+        <button class="accordion active" id="apiSettingsAccordion">API Settings</button>
         <div class="panel" style="display: block;">
             <div class="field-group" style="margin-top: 8px;">
                 <label for="provider">AI Provider</label>
@@ -390,9 +428,9 @@
             </div>
             <div class="field-group" style="border-top: 1px solid #e0e0e0; padding-top: 10px; margin-top: 12px;">
                 <label class="inline-check">
-                    <input type="checkbox" id="keepPanelOpen" checked> Keep this panel open on other tabs
+                    <input type="checkbox" id="keepPanelOpen"> Keep this panel open on every tab
                 </label>
-                <p class="helper-text">On: the panel stays put while you switch tabs. Off: it closes when you leave Google Maps, and Chrome only lets you bring it back by clicking the toolbar icon.</p>
+                <p class="helper-text">Off (default): the panel lives on Google Maps only. It hides when you switch to another tab and comes back when you return to the Maps tab. On: one panel stays open on every tab. Chrome keeps a Maps tab that already had the panel in Maps-only mode on its own panel until that tab is closed or Chrome restarts, so open the panel from a fresh Maps tab after turning this on.</p>
             </div>
         </div>
     </div>
@@ -504,6 +542,7 @@
             <div class="field-group">
                 <label for="userVibe">Additional Context (Optional)</label>
                 <textarea id="userVibe" placeholder="e.g., 'Loved the lasagna, but waiter was rude'"></textarea>
+                <p class="helper-text">Your own notes from the visit. The review is built around them and never contradicts them.</p>
             </div>
         </div>
 
@@ -609,7 +648,45 @@
             </div>
         </div>
 
-        <button id="generateBtn" style="margin-top: 12px;">Generate AI Review</button>
+        <button class="accordion" id="videoSettingsAccordion">Video Prompt Settings</button>
+        <div class="panel" id="videoSettingsPanel">
+            <div class="field-group" style="margin-top: 8px;">
+                <label for="videoTarget">Video Tool</label>
+                <select id="videoTarget">
+                    <option value="flow" selected>Google Flow (my character)</option>
+                    <option value="generic">Other tools (Veo, Sora, Kling, Runway)</option>
+                </select>
+                <p class="helper-text">Google Flow puts your saved character on camera. Other tools get an anonymous visitor whose face is never shown.</p>
+            </div>
+            <div class="field-group" id="flowCharacterGroup">
+                <label for="flowCharacter">Flow Character Tag</label>
+                <input type="text" id="flowCharacter" value="@me" placeholder="@me"
+                       autocomplete="off" autocapitalize="off" spellcheck="false">
+                <p class="helper-text">Type it exactly as your character is named in Google Flow. It becomes the person in the video and the character still.</p>
+            </div>
+            <div class="field-group">
+                <label for="videoDuration">Video Length</label>
+                <select id="videoDuration">
+                    <option value="12" selected>12 seconds (Flow maximum)</option>
+                    <option value="10">10 seconds</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label for="videoAspect">Video Aspect</label>
+                <select id="videoAspect">
+                    <option value="auto" selected>Match image ratio</option>
+                    <option value="9:16">9:16 vertical</option>
+                    <option value="16:9">16:9 landscape</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label class="inline-check">
+                    <input type="checkbox" id="videoDialogue" checked> <span id="videoDialogueLabel">@me speaks one short line on camera</span>
+                </label>
+            </div>
+        </div>
+
+        <button id="generateBtn" style="margin-top: 12px;" title="Ctrl+Enter">Generate AI Review <span class="shortcut">· Ctrl+Enter</span></button>
         <div id="loader" class="loader">Generating with Gemini AI...</div>
     </div>
 
@@ -627,8 +704,10 @@
             <div class="variant-tabs hidden" id="variantTabs"></div>
             <textarea id="reviewOutput"></textarea>
             <p class="helper-text" id="reviewMeta"></p>
-            <button id="autoPasteBtn" style="margin-top: 8px; background-color: #0f9d58;">✨ Auto-Paste to Maps</button>
-            <button id="copyReviewBtn" style="margin-top: 8px; background-color: #5f6368;">Copy Review</button>
+            <div class="button-row">
+                <button id="autoPasteBtn" style="background-color: #0f9d58;">✨ Auto-Paste to Maps</button>
+                <button id="copyReviewBtn" class="secondary">Copy Review</button>
+            </div>
         </div>
         <div class="field-group hidden" id="thoughtsContainer">
             <label for="thoughtsOutput">Model Reasoning</label>
@@ -638,15 +717,30 @@
             <label for="promptOutput">Image Generation Prompt</label>
             <textarea id="promptOutput"></textarea>
             <p class="helper-text">Editable. Change it and re-render without regenerating the review.</p>
-            <button id="regenerateImagesBtn" style="margin-top: 4px; background-color: #5f6368;">Re-render Images</button>
+            <div class="button-row">
+                <button id="regenerateImagesBtn" class="secondary">Re-render Images</button>
+                <button id="copyImagePromptBtn" class="tonal">Copy Image Prompt</button>
+            </div>
         </div>
 
         <div class="field-group hidden" id="videoPromptContainer">
             <label for="videoPromptOutput">Video Generation Prompt</label>
-            <textarea id="videoPromptOutput"></textarea>
-            <p class="helper-text">Built locally from the persona style &mdash; nothing is sent anywhere. Copy it into Veo, Sora, Kling or Runway. Switching persona or editing the image prompt rebuilds it.</p>
-            <button id="copyVideoPromptBtn" style="margin-top: 4px; background-color: #5f6368;">Copy Video Prompt</button>
-            <button id="rebuildVideoPromptBtn" style="margin-top: 4px; background: #e8eaed; color: #202124;">Rebuild</button>
+            <textarea id="videoPromptOutput" style="min-height: 160px;"></textarea>
+            <p class="settings-note" id="videoSettingsNote"></p>
+            <p class="helper-text">Built locally from the persona, the place's visual brief and the video settings &mdash; nothing extra is sent. Changing any of them rebuilds it unless you have edited it.</p>
+            <div class="button-row">
+                <button id="copyVideoPromptBtn" class="secondary">Copy Video Prompt</button>
+                <button id="rebuildVideoPromptBtn" class="tonal">Rebuild</button>
+            </div>
+        </div>
+
+        <div class="field-group hidden" id="characterStillContainer">
+            <label for="characterStillOutput">Character Still Prompt (Google Flow)</label>
+            <textarea id="characterStillOutput"></textarea>
+            <p class="helper-text">The video's opening frame with your character. Generate it as an image in Flow, then start the video from it (Frames to Video) so your face, outfit and the place stay consistent.</p>
+            <div class="button-row">
+                <button id="copyCharacterStillBtn" class="secondary">Copy Still Prompt</button>
+            </div>
         </div>
 
         <div id="imagesContainer" class="field-group preview-container">
