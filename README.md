@@ -1,99 +1,47 @@
-🗺️ Maps AI Review Generator
+# Maps AI Review Generator
 
-A powerful, lightweight Google Chrome Extension that instantly extracts place information from Google Maps and uses Google's Gemini AI to generate highly contextual, authentic reviews and visual image generation prompts.
+A Manifest V3 Chrome side panel for drafting a review from your own notes, checking what other visitors reported and creating illustrated storefronts and video prompts.
 
-Built entirely with Vanilla JavaScript, HTML, and CSS using Manifest V3. No backend required—it communicates directly with the Gemini API!
+## Run locally
 
-✨ Features
+1. In `chrome://extensions`, enable Developer mode and choose **Load unpacked**. Select the repository root containing `manifest.json`. If already loaded, click **Reload** and reopen the panel.
+2. Open one place on Google Maps. Open the extension and configure Gemini, an OpenAI-compatible endpoint or the Copilot proxy. Copilot supports text and video prompts only.
+3. Check **Business Type**. A specific trade in the title wins. “Enterprise” defaults to building materials when the title gives no stronger clue. This is a guess. Correct it before generating.
+4. Add **Your Visit Notes**. A short phrase such as “দাম বেশি” counts. Empty quick-start labels do not. Select the review type and open **Advanced Review Settings** to choose a persona, language, length and up to three variants.
+5. Turn **Generate Images too** off for a text-only run. Click **Generate AI Review** or press Ctrl/Cmd+Enter. The first draft is copied automatically when permitted. Check the details before using a draft. The extension does not submit it.
 
-Smart DOM Scraping: Automatically extracts the Place Name, Address, and Recent Reviews directly from the active Google Maps tab.
+## Personalising the draft
 
-AI-Powered Generation: Leverages the Gemini API to write contextual reviews based on the extracted place data.
+**My Writing Style** accepts up to 600 characters from your own writing. Use a short sample that sounds like you. The prompt separates its wording from the facts of this visit. Clear the field to stop including the sample. Choose **বাংলা** to force Bangla, even if the listing and reviews are in English.
 
-Customizable Sentiments: Choose the tone of your review: Positive (5-star), Average (3-star), Negative (1-star), or Funny & Witty.
+With these notes
 
-Your Notes, Your Review: Type rough notes about your visit. The review tells that visit in your words and fills it out with the shop's details and what other visitors report, credited to them, at the length you pick. Without notes you get a Local Guide overview: what the place offers, what people like and what they complain about.
+> ১০ বস্তা সিমেন্ট কিনছি, দাম ঠিক ছিল, ডেলিভারি একদিন দেরি হইছে
 
-Review Analysis: The latest reviews on the page are read newest first and summed up as what other visitors praise and complain about. Bad reviews show up in the text instead of being smoothed over, and the panel says so when the review type you picked is far from what others report.
+a sample Local Guide draft could read
 
-Name Before Category: Google Maps categories are often wrong, so the business type is worked out from the shop's name and shown for you to correct. Plus Codes never reach a prompt or a review.
+> এখান থেকে ১০ বস্তা সিমেন্ট কিনছি। দামটা ঠিকই ছিল, তবে মালটা হাতে পাইছি একদিন দেরিতে।
 
-Signboard: The first image is always the shop's signboard with its name, location and goods, either mounted on a shopfront (marked "AI demo") or as a flat design for printing. The lettering is drawn by the extension, not the image model, so Bangla names are spelled correctly.
+The model is asked to keep visitor feedback in **What Other Visitors Say**. Without notes you get a factual overview from the selected perspective, without personal stars or dialogue. A summary may mention an attributed visitor observation. Review type changes the emphasis only where evidence supports it.
 
-Shop Advert Video: A video prompt that starts from the signboard and moves to the goods, with nobody on camera.
+## Photos and video
 
-Image Prompts: Automatically generates a descriptive image generation prompt (perfect for Midjourney or DALL-E) based on the location's characteristics.
+**Image Generation Settings** controls one to four outputs. The first is a storefront mockup with a mounted sign by default. It takes **two image requests**, one for the product artwork and one for the facade. The extension draws the name, optional area and AI demo label locally. **Flat design** takes one request. Check the area and illustrated goods before rendering. Leave an unknown area blank.
 
-Privacy First: Your Gemini API key is saved securely in your browser using chrome.storage.local. No data is sent to third-party servers aside from the direct call to Google's Gemini API.
+![AI storefront demo with a Bengali area line and illustrated building materials](docs/shopfront-demo.webp)
 
-⚙️ How It Works
+This example uses the built-in ImageGen tool with the two [signboard prompts](signboard.js) for the hardware preset and the example area “Maheshpur - Bhairaba Rd, Maheshpur” at 3:2. The panel's canvas compositor places the example name and manually entered Bangla area over the generated facade. It is an illustration. It does not verify the shop's actual appearance or location.
 
-Extraction: When you open the extension popup on a Google Maps page, it uses Chrome's scripting API to inject a lightweight content scraper into the page.
+With **Vary the shot** enabled, the remaining slots use a wide layout, a close detail and a different medium view. Uploaded references and optional Maps references guide the facade and photos. The printed product strip has its own prompt. OpenAI-compatible providers that reject image edits fall back to text-only rendering. **Re-render Images** uses the editable scene setting without rewriting your review.
 
-Context Gathering: It finds the specific HTML elements (like h1 tags and aria-labels) to grab the place's name, address, and up to 8 recent reviews to use as context.
+Video prompts are composed locally. Shop advert uses the signboard as the opening frame. Google Flow uses your character tag and supplies a matching still prompt. Other tools use an anonymous visitor. Optional short dialogue comes from your notes in Flow and the generic Traveler mode. Use **Rebuild** to replace a manually edited prompt. The extension does not render video.
 
-AI Processing: The extension packages this data with a custom system prompt and sends it to the Gemini API, requesting a structured JSON response.
+## Data and checks
 
-Display: The generated review and image prompt are parsed and displayed beautifully in the popup UI.
+Preferences, including the style sample and last place's notes, are stored in extension local storage. Provider keys and up to 25 history entries use Chrome's local extension storage. A text request sends place details, up to 12 visible reviews, your notes and any style sample to the selected provider. Repeat avoidance also sends recent openings. Image requests can include reference photos. Optional ImgBB uploads send generated images to ImgBB.
 
-🚀 Setup & Installation
+Run `node --test` from the repository root. The tests require no keys or installed packages. The earlier [branch report](docs/review-changes-report.md) describes the state before these updates.
 
-Since this is a custom extension, you will need to load it into Chrome manually via "Developer Mode".
+## License
 
-Prerequisites
-
-You need a Gemini API Key to power the AI.
-
-Go to Google AI Studio.
-
-Sign in with your Google account and click Get API key.
-
-Create a new API key and copy it.
-
-Installation Steps
-
-Download the Code: Create a new folder on your computer (e.g., Maps-Review-Extension) and save the manifest.json, popup.html, and popup.js files into it.
-
-Open Extensions Page: Open Google Chrome and type chrome://extensions/ into your address bar, or go to the three-dot menu > Extensions > Manage Extensions.
-
-Enable Developer Mode: Toggle the Developer mode switch in the top right corner of the page.
-
-Load the Extension: Click the Load unpacked button that appears in the top left.
-
-Select Folder: Browse to and select the folder you created in Step 1.
-
-Pin It: Click the "Puzzle" icon in your Chrome toolbar and click the pin icon next to "Maps AI Review Generator" so it's always accessible.
-
-💡 Usage Guide
-
-Navigate to Google Maps.
-
-Search for a location or click on a place marker on the map. Make sure the left-hand details panel for that specific place is open.
-
-Click the extension icon in your Chrome toolbar.
-
-Paste your Gemini API Key into the settings field (you only need to do this once).
-
-The extension will automatically detect the place. Select your desired Review Type from the dropdown.
-
-Click Generate AI Review.
-
-Copy your generated review or the image prompt from the text boxes!
-
-🛠️ Tech Stack
-
-Manifest V3: The latest Chrome Extension standard.
-
-Vanilla JavaScript (ES6+): Handles logic, API calls, and DOM manipulation.
-
-HTML5/CSS3: Custom, modern UI inspired by Google Workspace styling.
-
-Gemini API: Generative AI via gemini-2.5-flash.
-
-📝 License
-
-This project is open-source and free to use or modify for personal and educational purposes.
-
-🧪 Tests
-
-node --test
+Open-source and free to use or modify for personal and educational purposes.
