@@ -44,7 +44,7 @@
         const business = P.businessOf(info);
         const type = business.type.key;
         const publicPlace = P.isPublicPlace(info);
-        const slot = publicPlace || options.varyImages ? index : 0;
+        const slot = options.varyImages === false ? 0 : index;
         const shots = (options.shots || []).map(clean);
         const suggested = shots[slot];
         const custom = publicPlace ? '' : clean(info?.signItems);

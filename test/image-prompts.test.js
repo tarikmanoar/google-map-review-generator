@@ -55,7 +55,7 @@ test('Binodia Family Park starts with the park itself and has four distinct scen
     const info = { name: 'Binodia Family Park', category: 'Park', address: '8V46+Q4J, Jashore 7400', signItems: 'cement bags' };
     const shots = ['shaded walking route', 'leaf texture', 'lake edge', 'path seen from the water'];
     const list = shots.map((shot, i) => {
-        const text = prompt('Green canopy over a path', { shots, varyImages: false }, i, info);
+        const text = prompt('Green canopy over a path', { shots, varyImages: true }, i, info);
         assert.ok(text.includes(shot));
         assert.match(text, /Binodia Family Park/);
         assert.match(text, /Jashore/);
@@ -64,6 +64,7 @@ test('Binodia Family Park starts with the park itself and has four distinct scen
     });
     assert.match(list[0], /establishing/);
     assert.match(list[3], /Reverse/);
+    assert.equal(prompt('Green canopy over a path', { shots, varyImages: false }, 3, info), list[0]);
 });
 
 test('public places have four fallback photo subjects without a model brief', () => {
