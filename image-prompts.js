@@ -20,6 +20,8 @@
         'Reverse view at 28 mm, looking back towards the approach. Frame the far view with a near edge'
     ];
     const SUBJECTS = {
+        mall: ['central walkway lined with separate glass-front shops', 'display window detail at the edge of the walkway', 'oblique view across several neighbouring stores'],
+        computerMall: ['shopping arcade lined with laptop shops', 'keyboard and mouse in a glass display case', 'laptop and accessory counters seen from the central aisle'],
         park: ['an inviting stretch of park grounds from the approach', 'light and shadow in the greenery', 'the edge of the open space from walking height', 'layers of foliage beside the way back'],
         attraction: ['the site and its surroundings', 'texture on an existing feature', 'a side view of the main point of interest', 'the outward view from the public approach'],
         worship: ['a respectful exterior view from public space', 'a detail of the exterior finish', 'the building in its immediate surroundings', 'the public approach seen from outside the entrance'],
@@ -49,7 +51,8 @@
         const suggested = shots[slot];
         const custom = publicPlace ? '' : clean(info?.signItems);
         const context = clean(promptText);
-        const subjects = SUBJECTS[type] || SUBJECTS.general;
+        const computerMall = P.computerMall(info) && !custom;
+        const subjects = computerMall ? SUBJECTS.computerMall : SUBJECTS[type] || SUBJECTS.general;
         const fallback = slot === 1 && !SUBJECTS[type] ? clean(business.type.items.split(',')[0]) || subjects[slot] : subjects[slot];
         const distinct = suggested && shots.indexOf(suggested) === slot;
         const subject = distinct && !P.conflictsWithTrade(info, suggested) && !custom ? suggested
@@ -61,6 +64,7 @@
             publicPlace && clean(info?.name) && `Location reference: ${clean(info.name)}. Preserve the actual surroundings. Do not invent landmarks or print the name.`,
             !publicPlace && (options.useWebGrounding || options.useImageGrounding) && clean(info?.name)
                 && `Search reference only: ${clean(info.name)}. Keep the venue type above. Do not print the name.`,
+            computerMall && 'A computer shopping mall with distinct laptop and PC accessory stores on both sides of a tiled arcade.',
             context && !P.conflictsWithTrade(info, context) && `Setting only: ${context}.`,
             (LIGHT[options.imageStyle] || LIGHT.photorealistic) + '.',
             publicPlace ? 'One candid location photograph from a public vantage point. No identifiable people, added lettering, collage or watermark.'

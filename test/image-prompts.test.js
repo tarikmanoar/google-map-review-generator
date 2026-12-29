@@ -75,3 +75,12 @@ test('public places have four fallback photo subjects without a model brief', ()
         assert.doesNotMatch(photos.join(' '), /undefined|counter|shop|signboard/i);
     }
 });
+
+test('shopping mall shots preserve the building and specialise its tenant displays', () => {
+    const place = { name: 'Jess Tower', category: 'Shopping mall', address: 'Jashore 7400' };
+    const set = [0, 1, 2].map(i => prompt('', {}, i, place)).join(' ');
+    assert.match(set, /shopping arcade/);
+    assert.match(set, /keyboard and mouse/);
+    assert.doesNotMatch(set, /ceiling fans|LED bulbs|undefined/);
+    assert.doesNotMatch(prompt('', {}, 0, { ...place, name: 'Other Mall' }), /laptop/);
+});

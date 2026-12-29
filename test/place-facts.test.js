@@ -104,3 +104,17 @@ test('recognises public places without a manual trade or reference sample', () =
     assert.equal(P.isPublicPlace({ name: 'Park View Restaurant' }), false);
     assert.equal(P.isPublicPlace({ name: 'Park View', category: 'Electronics store' }), false);
 });
+
+test('Jess Tower keeps its mall type with local computer and accessory illustrations', () => {
+    const mall = { name: 'Jess Tower', address: 'Jashore 7400', category: 'Shopping mall' };
+    assert.equal(P.businessOf(mall).type.key, 'mall');
+    for (const item of ['laptop', 'monitor', 'keyboard', 'mouse', 'headphones', 'router']) {
+        assert.ok(P.signItemsOf(mall).includes(item));
+    }
+    assert.equal(P.signItemsOf({ ...mall, signItems: 'printers' }), 'printers');
+    assert.equal(P.computerMall({ ...mall, businessKey: 'electrical' }), false);
+    assert.equal(P.computerMall({ ...mall, name: 'Central Plaza' }), false);
+    assert.equal(P.computerMall({ ...mall, name: 'Central Plaza', reviews: ['কম্পিউটার', 'ল্যাপটপ'] }), true);
+    assert.equal(P.computerMall({ name: 'জেস টাওয়ার', address: 'যশোর', category: 'শপিং মল' }), true);
+    assert.equal(typeOf('Metro Shopping Centre', '').type.key, 'mall');
+});

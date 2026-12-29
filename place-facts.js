@@ -62,6 +62,8 @@
     // `items` are what a sign for that trade usually shows; the user can edit
     // them. `colour` is the sign's header band.
     const BUSINESS_TYPES = [
+        { key: 'mall', label: 'Shopping mall', items: 'shopping bags, a shirt, shoes, a wristwatch, a smartphone', colour: '#10365b',
+            match: /\b(?:shopping (?:mall|cent(?:er|re)|complex|plaza)|mall)\b|শপিং\s*(?:মল|সেন্টার|কমপ্লেক্স|প্লাজা)/i },
         { key: 'sanitary', label: 'Sanitary and tiles shop', items: 'washbasins, chrome taps, a commode, shower heads, PVC pipes, stacked tiles', colour: '#0b5c8a',
             match: /\b(sanitary|sanitaryware|tiles?|bathroom)\b|স্যানিটারি|সেনিটারি|টাইলস/i },
         { key: 'hardware', label: 'Hardware and building materials shop', items: 'cement bags, bundles of steel rods, a heap of sand, bricks, paint tins, hand tools', colour: '#a3341f',
@@ -70,7 +72,7 @@
             match: /\b(electric|electrical|electricals)\b|ইলেকট্রিক(?!্)|ইলেক্ট্রিক(?!্)/i },
         { key: 'mobile', label: 'Mobile phone shop', items: 'smartphones, chargers, earphones, phone cases', colour: '#4527a0',
             match: /\b(mobiles?|telecom|smart ?phones?|cell phone)\b|মোবাইল|টেলিকম/i },
-        { key: 'computer', label: 'Computer shop', items: 'laptops, monitors, keyboards, a printer', colour: '#1a4f8b',
+        { key: 'computer', label: 'Computers and accessories', items: 'an open laptop, a desktop monitor, a keyboard, a computer mouse, headphones, a Wi-Fi router', colour: '#1a4f8b',
             match: /\b(computers?|laptops?|IT solutions?)\b|কম্পিউটার/i },
         { key: 'electronics', label: 'Electronics shop', items: 'a flat television, a refrigerator, a washing machine, a rice cooker, a blender', colour: '#12466b',
             match: /\b(electronics?|appliances?)\b|ইলেকট্রনিক|ইলেক্ট্রনিক/i },
@@ -186,9 +188,22 @@
         return info.address && info.address !== 'Address not found' ? areaOf(info.address) : '';
     }
 
+    // The building type stays a mall even when many tenants sell the same
+    // thing. Store the inferred focus with history, not the review text.
+    function computerMall(info) {
+        if (businessOf(info).type.key !== 'mall') return false;
+        if (typeof info.computerMall === 'boolean') return info.computerMall;
+        const computerCue = /\b(?:computers?|laptops?|keyboards?|pc accessories|computer accessories)\b|কম্পিউটার|ল্যাপটপ|কিবোর্ড/i;
+        const jessTower = /^(?:jess\s*tower|জেস\s*টাওয়ার)$/i.test(norm(info.name));
+        if (jessTower && /jashore|jessore|যশোর/i.test(signLocationOf(info) + ' ' + info.address)) return true;
+        return computerCue.test(info.name) || (info.topics || []).some(t => computerCue.test(t))
+            || (info.reviews || []).filter(r => computerCue.test(r)).length >= 2;
+    }
+
     function signItemsOf(info) {
         if (typeof info?.signItems === 'string') return stripPlusCodes(info.signItems);
         const { type } = businessOf(info);
+        if (type.key === 'mall' && computerMall(info)) return businessType('computer').items;
         if (type.key === 'restaurant' && /pizza|পিৎজা|পিজ্জা/i.test(info?.name)) return 'a pizza with a slice cut out, a pizza cutter, tomatoes, a wedge of cheese';
         return type.items;
     }
@@ -242,6 +257,6 @@
     root.PlaceFacts = {
         BUSINESS_TYPES, PLACE_TYPES, isPublicPlace, GENERAL, NOTE_STARTERS,
         stripPlusCodes, hasPlusCode, dropPlusCodeSentences, areaOf,
-        businessType, resolveBusiness, conflictsWithTrade, businessOf, businessLabel, signLocationOf, signItemsOf, visitNotes, hasVisitNotes, claimsVisit
+        businessType, resolveBusiness, conflictsWithTrade, businessOf, businessLabel, signLocationOf, signItemsOf, computerMall, visitNotes, hasVisitNotes, claimsVisit
     };
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -89,6 +89,7 @@
             reviews.length
                 ? `Separate insights in the review language: summarise repeated praise and complaints from these visitors only, newest first. At most four short items per list. Keep disagreement visible. Comments: ${JSON.stringify(reviews)}`
                 : 'No comments. Leave insights.summary and both lists empty.',
+            business.type.key === 'mall' && `For visuals only: show a shopping mall with multiple storefronts along a common arcade. Display cues: ${P.signItemsOf(info)}.`,
             'Visual brief in English. Describe a signature feature and the physical setting from the evidence. No invented landmarks or printed text.',
             publicPlace ? 'Four distinct views of the place in order: wide establishing view, close texture, human-scale feature, reverse view. Use the natural surroundings and visitor perspective.'
                 : 'Three different shots in order: wide spatial context, close detail, then a different subject at working distance.',
