@@ -65,3 +65,13 @@ test('personal review retains the voice and rating, strips code sentences and vi
         { review: options.userVibe + '।', imagePrompt: 'counter', rating: 3 }
     ]);
 });
+
+test('the Enterprise example loses the pump, Plus Code and navigation pitch, preserving real feedback', () => {
+    const review = 'মহেশপুর–ভৈরবা রোড দিয়ে গেলে তেল নেওয়ার জন্য এই পাম্পটা মনে রাখার মতো। দাম ঠিকই ছিল। আগে না এসে থাকলে ম্যাপে পুরো নাম ‘M/s Bappy Enterprise’ দিয়ে পিনটা মিলিয়ে নিতে পারেন। ঠিকানার জন্য 8V46+Q4J কোডটাও কাজে লাগবে। রওনা দেওয়ার আগে পিনটা সেভ করে রাখলে পথে আবার নাম লিখে খুঁজতে হবে না।';
+    const result = { variants: [{ review }], visual: { spokenLine: 'তেল নিতে থামলাম' } };
+    assert.equal(finishDrafts(result, options, shop)[0].review, 'দাম ঠিকই ছিল।');
+    assert.equal(result.visual.spokenLine, '');
+    const corrected = { ...shop, businessKey: 'fuel' };
+    const visit = 'তেল নিতে গেছি। ম্যাপে পিনটা ভুল।';
+    assert.equal(finishDrafts({ variants: [{ review: visit }] }, { userVibe: visit }, corrected)[0].review, visit);
+});

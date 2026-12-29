@@ -78,17 +78,27 @@
         return brief.filter(Boolean).join('\n\n');
     }
 
-    // Salvage independent factual sentences if the model invented a visit.
-    // The same filter runs for all providers, including plain-text responses.
-    function finishDrafts(result, options) {
+    // Drop navigation boilerplate, but keep genuine reports such as
+    // "the pin is wrong". Do not split decimal prices or initials.
+    const MAP_TIP = /পিন(?:টা|টি)?\s*(?:সেভ|মিলি|সংরক্ষণ)|ম্যাপে.{0,40}(?:সার্চ কর|খুঁজে নি)|প্লাস কোড|\bplus code\b|\b(?:save|check|match) (?:the |this )?(?:map )?pin\b|\bsearch (?:for )?.{0,50}on (?:google )?maps\b/iu;
+
+    function cleanDraft(text, info, personal) {
+        const source = P.dropPlusCodeSentences(text);
+        const unwanted = sentence => MAP_TIP.test(sentence) || P.conflictsWithTrade(info, sentence)
+            || (!personal && P.claimsVisit(sentence));
+        if (!unwanted(source)) return source;
+        return source.split(/(?<=[।!?])\s*|(?<=\.)\s+|\n+/u)
+            .filter(sentence => !unwanted(sentence)).join(' ').trim();
+    }
+
+    function finishDrafts(result, options, info) {
         const personal = Boolean(options.userVibe);
-        if (!personal && result.visual) result.visual.spokenLine = '';
+        if (result.visual && (!personal || P.conflictsWithTrade(info, result.visual.spokenLine))) {
+            result.visual.spokenLine = '';
+        }
         const seen = new Set();
         return result.variants.map(v => {
-            let review = P.dropPlusCodeSentences(v.review);
-            if (!personal && P.claimsVisit(review)) {
-                review = review.split(/(?<=[।!?])\s*|(?<=\.)\s+/u).filter(s => !P.claimsVisit(s)).join(' ').trim();
-            }
+            const review = cleanDraft(v.review, info, personal);
             return { ...v, review, rating: personal ? v.rating : null, imagePrompt: clean(v.imagePrompt) };
         }).filter(v => {
             if (!v.review || seen.has(v.review)) return false;

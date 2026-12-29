@@ -186,7 +186,7 @@
         const wrong = matchType(business.category);
         if (!wrong || wrong === business.type) return false;
         return wrong.match.test(norm(text)) || (wrong.key === 'fuel'
-            && /\b(?:dispenser|nozzle|refuel|diesel|gasoline)\b|তেল (?:নিতে|নেওয়া)|পাম্পটা|ডিজেল/iu.test(norm(text)));
+            && /\b(?:dispenser|nozzle|refuel|diesel|gasoline)\b|তেল (?:নিতে|নেওয়া|লাগলে)|পাম্পটা|ডিজেল/iu.test(norm(text)));
     }
 
     // ---------- Visit notes ----------

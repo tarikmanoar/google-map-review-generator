@@ -2417,7 +2417,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             const text = document.createElement('div');
             text.className = 'h-text';
-            text.textContent = entry.review.length > 180 ? `${entry.review.slice(0, 180)}…` : entry.review;
+            const review = PlaceFacts.dropPlusCodeSentences(entry.review);
+            text.textContent = review.length > 180 ? `${review.slice(0, 180)}…` : review;
 
             const buttons = document.createElement('div');
             buttons.className = 'row-buttons';
@@ -2426,7 +2427,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             copyBtn.textContent = 'Copy';
             copyBtn.style.background = '#5f6368';
             copyBtn.onclick = async () => {
-                await copyToClipboard(entry.review);
+                await copyToClipboard(review);
                 copyBtn.textContent = 'Copied!';
                 setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1500);
             };
@@ -2823,7 +2824,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 );
             }
 
-            currentVariants = finishDrafts(result, options);
+            currentVariants = finishDrafts(result, options, place);
             if (!currentVariants.length) throw new Error('The model returned no grounded draft. Add a detail about your visit or try again.');
             currentVisual = result.visual || null;
             if (enableImages) {
