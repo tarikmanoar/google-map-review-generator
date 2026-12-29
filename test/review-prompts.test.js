@@ -75,3 +75,14 @@ test('the Enterprise example loses the pump, Plus Code and navigation pitch, pre
     const visit = 'তেল নিতে গেছি। ম্যাপে পিনটা ভুল।';
     assert.equal(finishDrafts({ variants: [{ review: visit }] }, { userVibe: visit }, corrected)[0].review, visit);
 });
+
+test('category keywords in the visitor’s notes still belong in their draft', () => {
+    for (const [info, review] of [
+        [shop, 'I bought a diesel generator.'],
+        [{ category: 'Grocery store', businessKey: 'restaurant' }, 'I ordered fried rice.']
+    ]) {
+        const result = { variants: [{ review }], visual: { spokenLine: review } };
+        assert.equal(finishDrafts(result, { userVibe: review }, info)[0].review, review);
+        assert.equal(result.visual.spokenLine, review);
+    }
+});

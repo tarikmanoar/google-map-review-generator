@@ -82,9 +82,9 @@
     // "the pin is wrong". Do not split decimal prices or initials.
     const MAP_TIP = /পিন(?:টা|টি)?\s*(?:সেভ|মিলি|সংরক্ষণ)|ম্যাপে.{0,40}(?:সার্চ কর|খুঁজে নি)|প্লাস কোড|\bplus code\b|\b(?:save|check|match) (?:the |this )?(?:map )?pin\b|\bsearch (?:for )?.{0,50}on (?:google )?maps\b/iu;
 
-    function cleanDraft(text, info, personal) {
+    function cleanDraft(text, personal, unsupportedTrade) {
         const source = P.dropPlusCodeSentences(text);
-        const unwanted = sentence => MAP_TIP.test(sentence) || P.conflictsWithTrade(info, sentence)
+        const unwanted = sentence => MAP_TIP.test(sentence) || unsupportedTrade(sentence)
             || (!personal && P.claimsVisit(sentence));
         if (!unwanted(source)) return source;
         return source.split(/(?<=[।!?])\s*|(?<=\.)\s+|\n+/u)
@@ -93,12 +93,16 @@
 
     function finishDrafts(result, options, info) {
         const personal = Boolean(options.userVibe);
-        if (result.visual && (!personal || P.conflictsWithTrade(info, result.visual.spokenLine))) {
+        // A product in the notes can also be a category keyword (fried rice
+        // at a restaurant mislabelled as a grocery, or a diesel generator).
+        const notesExplainTrade = personal && P.conflictsWithTrade(info, options.userVibe);
+        const unsupportedTrade = text => !notesExplainTrade && P.conflictsWithTrade(info, text);
+        if (result.visual && (!personal || unsupportedTrade(result.visual.spokenLine))) {
             result.visual.spokenLine = '';
         }
         const seen = new Set();
         return result.variants.map(v => {
-            const review = cleanDraft(v.review, info, personal);
+            const review = cleanDraft(v.review, personal, unsupportedTrade);
             return { ...v, review, rating: personal ? v.rating : null, imagePrompt: clean(v.imagePrompt) };
         }).filter(v => {
             if (!v.review || seen.has(v.review)) return false;
