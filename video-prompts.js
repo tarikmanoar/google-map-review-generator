@@ -83,7 +83,9 @@
 
         // A legacy visual may still describe the incorrect Maps category.
         const original = business.source === 'you' ? facts.resolveBusiness(info) : business;
-        const conflict = original.conflict || type !== original.type;
+        const conflict = visual.businessKey ? visual.businessKey !== type.key
+            || facts.conflictsWithTrade(info, [visual.signature, visual.setting, imagePrompt].join(' '))
+            : original.conflict || type !== original.type;
         const signature = conflict ? '' : clean(visual.signature);
         const detail = clean(info.signItems).split(/[,،]/)[0].trim() || signature || DETAILS[type.key] || DETAILS.general;
         const backdrop = !conflict && (clean(visual.setting).replace(/[.]+$/, '') || imageSetting(imagePrompt));
@@ -201,7 +203,7 @@
         const brief = visual || {};
         const { venue, flow, actor, shot, ratio, opening } = visitorScene(persona, info, imagePrompt, brief, options);
         const seconds = Number(videoDurationFor(options.target, options.duration));
-        const line = clean(brief.spokenLine);
+        const line = brief.businessKey && brief.businessKey !== venue.type.key ? '' : clean(brief.spokenLine);
         const speak = options.dialogue && (flow || persona === 'Traveler') && line
             && !facts.hasPlusCode(brief.spokenLine)
             && line.split(/\s+/).length <= Math.floor(seconds * 0.4) * 3;

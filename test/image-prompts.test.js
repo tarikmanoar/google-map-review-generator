@@ -43,3 +43,10 @@ test('missing or identical shots have fallbacks and edited goods take priority',
         }
     }
 });
+
+test('grounded photos include a search name without printing it', () => {
+    const info = { name: 'PizzaBurg', category: 'Restaurant', address: 'Dhaka' };
+    const text = prompt('', { useImageGrounding: true }, 0, info);
+    assert.match(text, /PizzaBurg/);
+    assert.match(text, /Do not print/);
+});

@@ -97,3 +97,13 @@ test('legacy results use only the opening setting of an image prompt', () => {
     assert.match(text, /bangle/);
     assert.doesNotMatch(text, /8V46|85mm/);
 });
+
+test('a fresh brief for a corrected trade can be used until the next type change', () => {
+    const visual = { businessKey: 'hardware', setting: 'red concrete floor', signature: 'steel rods', spokenLine: 'রড কিনছি' };
+    const render = info => composeVideoPrompt('Local Guide', info, '', visual, { target: 'flow', dialogue: true }).text;
+    assert.match(render(place), /red concrete floor/);
+    assert.match(render(place), /রড কিনছি/);
+    const edited = render({ ...place, businessKey: 'grocery' });
+    assert.match(edited, /rice/);
+    assert.doesNotMatch(edited, /concrete|steel|রড/);
+});

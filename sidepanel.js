@@ -621,9 +621,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     // the signboard and the history.
     businessTypeSelect.addEventListener('change', () => {
         if (!currentPlaceInfo) return;
+        const previous = businessOf(currentPlaceInfo).type.key;
         currentPlaceInfo.businessKey = businessTypeSelect.value;
         delete currentPlaceInfo.signItems;
         renderBusinessType(currentPlaceInfo);
+        if (resultsPlaceInfo === currentPlaceInfo && previous !== currentPlaceInfo.businessKey) {
+            // Clear old scene text but allow a new manual setting on re-render.
+            const label = businessLabel(businessOf(currentPlaceInfo));
+            for (const variant of currentVariants) variant.imagePrompt = label;
+            promptOutput.value = label;
+            if (lastImageContext) lastImageContext.options.shots = [];
+            currentVisual = null;
+        }
         refreshVideoPrompt();
     });
     signLocationInput.addEventListener('input', () => {
@@ -2332,13 +2341,21 @@ document.addEventListener('DOMContentLoaded', async () => {
             rating: entry.rating || null,
             imagePrompt: PlaceFacts.stripPlusCodes(entry.imagePrompt)
         }];
-        currentVisual = entry.visual ? normalizeVisual(entry.visual) : null;
+        currentVisual = entry.visual ? { ...normalizeVisual(entry.visual), businessKey: entry.visual.businessKey } : null;
         currentInsights = entry.insights || null;
         renderInsights();
         // Older entries carry only the name; one that names the place on the
         // map is taken to be that place rather than flagged as elsewhere.
         const sameNameAsMap = !entry.placeInfo && currentPlaceInfo && entry.place === currentPlaceInfo.name;
-        resultsPlaceInfo = entry.placeInfo || (sameNameAsMap ? currentPlaceInfo : entry.place ? { name: entry.place } : null);
+        resultsPlaceInfo = entry.placeInfo ? { ...entry.placeInfo }
+            : (sameNameAsMap ? currentPlaceInfo : entry.place ? { name: entry.place } : null);
+        // Restore this place's saved controls without mutating the history entry.
+        if (resultsPlaceInfo && currentPlaceInfo && placeKeyOf(resultsPlaceInfo) === placeKeyOf(currentPlaceInfo)) {
+            const { businessKey, signLocation, signItems } = resultsPlaceInfo;
+            Object.assign(currentPlaceInfo, { businessKey, signLocation, signItems });
+            resultsPlaceInfo = currentPlaceInfo;
+            renderBusinessType(currentPlaceInfo);
+        }
         resultsPlaceKey = placeKeyOf(resultsPlaceInfo);
         renderVariants();
         reviewOutputContainer.style.display = 'block';
@@ -2776,6 +2793,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const options = buildOptions(provider, enableImages);
         const place = currentPlaceInfo;
+        const requestedType = businessOf(place).type.key;
 
         generating = true;
         generateBtn.disabled = true;
@@ -2824,9 +2842,12 @@ document.addEventListener('DOMContentLoaded', async () => {
                 );
             }
 
+            if (requestedType !== businessOf(place).type.key) {
+                throw new Error('Business type changed while writing. Generate again with the corrected type.');
+            }
             currentVariants = finishDrafts(result, options, place);
             if (!currentVariants.length) throw new Error('The model returned no grounded draft. Add a detail about your visit or try again.');
-            currentVisual = result.visual || null;
+            currentVisual = result.visual ? { ...result.visual, businessKey: requestedType } : null;
             if (enableImages) {
                 for (const variant of currentVariants) {
                     if (!variant.imagePrompt || PlaceFacts.conflictsWithTrade(place, variant.imagePrompt)) {
@@ -2920,6 +2941,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 imageQuality: imageQualitySelect.value,
                 imageModel: getSelectedImageModel(lastImageContext.provider),
                 varyImages: varyImagesInput.checked,
+                useWebGrounding: lastImageContext.provider === 'gemini' && useWebGroundingInput.checked,
+                useImageGrounding: lastImageContext.provider === 'gemini' && useImageGroundingInput.checked,
                 usePlacePhotos: usePlacePhotosInput.checked && placeKeyOf(lastImageContext.place) === placeKeyOf(currentPlaceInfo),
                 stripMetadata: stripMetadataInput.checked,
                 autoDownloadImages: autoDownloadImagesInput.checked,

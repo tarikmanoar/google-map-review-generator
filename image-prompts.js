@@ -46,6 +46,8 @@
             FRAMES[slot] + '.',
             `Subject: ${subject}.`,
             `Venue: ${[P.businessLabel(business), P.signLocationOf(info)].map(clean).filter(Boolean).join(', ')}.`,
+            (options.useWebGrounding || options.useImageGrounding) && clean(info?.name)
+                && `Search reference only: ${clean(info.name)}. Keep the venue type above. Do not print the name.`,
             context && !P.conflictsWithTrade(info, context) && `Setting only: ${context}.`,
             (LIGHT[options.imageStyle] || LIGHT.photorealistic) + '.',
             'One unposed photograph. Keep reference materials and proportions consistent. No collage, staged product lineup, identifiable people, added signage, legible text or watermark.'
