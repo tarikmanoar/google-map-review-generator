@@ -1096,6 +1096,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             : 'The first image shows the shop sign with its name, area and goods.';
         videoTargetSelect.querySelector('[value="promo"]').textContent = publicPlace ? 'Scenic location video' : 'Shop advert (starts from the signboard)';
         businessTypeHint.textContent = publicPlace ? 'Location photos and video. Change this only if the place type is incorrect.'
+            : PlaceFacts.computerMall(info) && !info.signItems ? 'Shopping mall · Computer and accessory illustrations selected. Edit Goods Shown to change them.'
             : business.source === 'you' ? `Set by you.${maps}`
             : business.source === 'enterprise' ? `Guessed from "Enterprise" in the name.${maps} Change it if the shop sells something else.`
             : business.source === 'name' ? `Worked out from the name.${maps}${business.conflict ? ' Check which one is right.' : ''}`
@@ -2189,11 +2190,25 @@ document.addEventListener('DOMContentLoaded', async () => {
         const payload = buildOpenAIImagePayload(model, promptText, options);
         const references = options.referenceImages || [];
 
+        // Ask for more source detail as well as rendering the text at export
+        // size. Some compatible endpoints only support the legacy sizes.
+        const standardSize = payload.size;
+        const largeSign = options.signboardScene && /^gpt-image-2(?:-|$)/i.test(model)
+            && ['2K', '4K'].includes(options.imageQuality);
+        if (largeSign) payload.size = options.imageQuality === '4K' ? '3072x2048' : '2304x1536';
+
         if (references.length) {
             try {
                 const editPayload = { ...payload, prompt: `${REFERENCE_HINT} ${payload.prompt}` };
-                return await extractOpenAIImageBlob(
-                    await requestOpenAIImageEdit(apiKey, baseUrl, editPayload, references, options.onRetry));
+                const edit = size => requestOpenAIImageEdit(apiKey, baseUrl, { ...editPayload, size }, references, options.onRetry);
+                let data;
+                try {
+                    data = await edit(payload.size);
+                } catch (error) {
+                    if (!largeSign || ![400, 422].includes(error.status) || !/size|resolution|dimensions/i.test(error.message)) throw error;
+                    data = await edit(standardSize);
+                }
+                return await extractOpenAIImageBlob(data);
             } catch (error) {
                 console.warn('Image edit with references failed, falling back to text-only:', error.message);
             }
@@ -2201,7 +2216,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // An arbitrary model on an arbitrary compatible endpoint may reject the
         // optional knobs, so shed them one at a time before giving up.
-        const attempts = [payload];
+        const attempts = [];
+        if (largeSign) {
+            attempts.push({ ...payload });
+            payload.size = standardSize;
+        }
+        attempts.push(payload);
         if ('quality' in payload) {
             const { quality, ...withoutQuality } = payload;
             attempts.push(withoutQuality);
@@ -2413,7 +2433,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     function placeSnapshot(info) {
         if (!info) return null;
         const { name, address, category, reviewCount, priceLevel, businessKey, signLocation, signItems } = info;
-        return { name, address, category, reviewCount, priceLevel, businessKey, signLocation, signItems };
+        return { name, address, category, reviewCount, priceLevel, businessKey, signLocation, signItems,
+            computerMall: PlaceFacts.computerMall(info) || undefined };
     }
 
     // Feeds the last few reviews back as negative examples so the model stops
@@ -2691,16 +2712,17 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const [artwork, scene] = await Promise.all([
                     // Only the building should match reference photos.
                     render(Signboard.artworkPrompt(goods), { ...slotOptions, referenceImages: [] }),
-                    shopfront ? render(Signboard.shopfrontPrompt(type, goods, signLocationOf(place))) : null
+                    shopfront ? render(Signboard.shopfrontPrompt(type, goods, signLocationOf(place)), { ...slotOptions, signboardScene: true }) : null
                 ]);
                 const blob = await Signboard.compose({
                     artwork, scene,
                     name: place.name,
                     location: signLocationOf(place),
+                    imageQuality: slotOptions.imageQuality,
                     colour: type.colour
                 });
                 attachImageActions(slot, blob, `Signboard_${placeSlug}.png`, slotOptions);
-                slot.status.textContent = shopfront ? 'Shopfront with its signboard, marked as an AI demo.' : 'Flat signboard design, ready to print.';
+                slot.status.textContent = shopfront ? 'AI-generated storefront and signboard.' : 'Flat signboard design, ready to print.';
                 return;
             }
             const raw = await render(composeImagePrompt(promptText, slotOptions, publicPlace ? index : index - 1, place));
