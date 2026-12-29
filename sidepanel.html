@@ -456,9 +456,20 @@
             <div class="place-meta" id="placeMeta"></div>
             <p class="helper-text hidden" id="placeGaps"></p>
         </div>
+        <div class="field-group" style="margin-top: 10px;">
+            <label for="businessType">Business Type</label>
+            <select id="businessType"></select>
+            <p class="helper-text" id="businessTypeHint"></p>
+        </div>
     </div>
 
     <div class="card">
+        <div class="field-group">
+            <label for="userVibe">Your Visit (Additional Context)</label>
+            <textarea id="userVibe" placeholder="যেমন: ১০ বস্তা সিমেন্ট কিনছি, দাম ঠিক ছিল, ডেলিভারি একটু দেরি হইছে"></textarea>
+            <div class="variant-tabs" id="noteStarters" style="margin-top: 6px;"></div>
+            <p class="helper-text">Rough notes are fine. With notes, the review says what you said, in your words. Without them, you get a draft with [blanks] to fill in, based on the shop and what other visitors mention.</p>
+        </div>
         <div class="field-group">
             <label for="sentiment">Review Type</label>
             <select id="sentiment">
@@ -467,6 +478,7 @@
                 <option value="Negative">Negative (1 Star)</option>
                 <option value="Funny">Funny & Witty</option>
             </select>
+            <p class="helper-text" id="sentimentHint"></p>
         </div>
 
         <div class="switch-container">
@@ -517,7 +529,7 @@
             <div class="field-group">
                 <label for="polishLevel">Polish: <span id="polishValue">Natural</span></label>
                 <input type="range" id="polishLevel" min="0" max="100" step="25" value="50">
-                <p class="helper-text">Lower is rougher and more human (typos, lowercase, fragments). Higher is cleaner and more edited.</p>
+                <p class="helper-text">Lower keeps your notes almost as typed. Higher edits them more. Nothing is added either way.</p>
             </div>
             <div class="field-group">
                 <label for="thinkingLevel">Thinking Level</label>
@@ -539,11 +551,6 @@
                     <input type="checkbox" id="avoidRepeats" checked> Avoid reusing phrasing from recent reviews
                 </label>
             </div>
-            <div class="field-group">
-                <label for="userVibe">Additional Context (Optional)</label>
-                <textarea id="userVibe" placeholder="e.g., 'Loved the lasagna, but waiter was rude'"></textarea>
-                <p class="helper-text">Your own notes from the visit. The review is built around them and never contradicts them.</p>
-            </div>
         </div>
 
         <button class="accordion" id="imageSettingsAccordion">Image Generation Settings</button>
@@ -558,6 +565,17 @@
             <div class="field-group">
                 <label for="imageCount">Number of Images</label>
                 <input type="number" id="imageCount" min="1" max="4" value="1">
+                <p class="helper-text">The first image is always the signboard design: the shop's name, its location and its goods.</p>
+            </div>
+            <div class="field-group">
+                <label for="signLocation">Signboard: Location</label>
+                <input type="text" id="signLocation" autocomplete="off" placeholder="Road, market or area">
+                <p class="helper-text">Printed exactly as written here. Leave empty for no location.</p>
+            </div>
+            <div class="field-group">
+                <label for="signItems">Signboard: Goods Shown</label>
+                <input type="text" id="signItems" autocomplete="off" placeholder="e.g. cement bags, steel rods, sand">
+                <p class="helper-text">Filled in from the business type. Change it to what the shop really sells.</p>
             </div>
             <div class="field-group">
                 <label for="imageQuality">Image Quality</label>
@@ -653,10 +671,11 @@
             <div class="field-group" style="margin-top: 8px;">
                 <label for="videoTarget">Video Tool</label>
                 <select id="videoTarget">
-                    <option value="flow" selected>Google Flow (my character)</option>
+                    <option value="promo" selected>Shop advert (starts from the signboard)</option>
+                    <option value="flow">Google Flow (my character)</option>
                     <option value="generic">Other tools (Veo, Sora, Kling, Runway)</option>
                 </select>
-                <p class="helper-text">Google Flow puts your saved character on camera. Other tools get an anonymous visitor whose face is never shown.</p>
+                <p class="helper-text">The advert shows the signboard and the goods, with nobody on camera. Google Flow puts your saved character on camera. Other tools get an anonymous visitor whose face is never shown.</p>
             </div>
             <div class="field-group" id="flowCharacterGroup">
                 <label for="flowCharacter">Flow Character Tag</label>
@@ -696,6 +715,11 @@
                 <span id="staleResultsText"></span>
             </div>
         </div>
+        <div class="field-group hidden" id="insightsContainer">
+            <label>What Other Visitors Say</label>
+            <p id="insightsOutput" style="white-space: pre-line; font-size: 13px; line-height: 1.5; margin: 4px 0;"></p>
+            <p class="helper-text">Read from the latest reviews on this page. For your information; it is not part of your review.</p>
+        </div>
         <div class="field-group" id="reviewOutputContainer">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
                 <label for="reviewOutput" style="margin: 0;">Generated Review</label>
@@ -716,7 +740,7 @@
         <div class="field-group" id="promptOutputContainer">
             <label for="promptOutput">Image Generation Prompt</label>
             <textarea id="promptOutput"></textarea>
-            <p class="helper-text">Editable. Change it and re-render without regenerating the review.</p>
+            <p class="helper-text">Used for every image after the signboard. Editable: change it and re-render without regenerating the review.</p>
             <div class="button-row">
                 <button id="regenerateImagesBtn" class="secondary">Re-render Images</button>
                 <button id="copyImagePromptBtn" class="tonal">Copy Image Prompt</button>
@@ -757,6 +781,8 @@
     </div>
 
     <script src="maps-url.js"></script>
+    <script src="place-facts.js"></script>
+    <script src="signboard.js"></script>
     <script src="sidepanel.js"></script>
     <!-- After sidepanel.js, so the selects already hold their saved values
          by the time they are enhanced. -->

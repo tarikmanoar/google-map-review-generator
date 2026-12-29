@@ -39,12 +39,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     const THINKING_BUDGETS = { minimal: 0, low: 1024, medium: 4096, high: -1 };
     const THINKING_EFFORT = { minimal: 'minimal', low: 'low', medium: 'medium', high: 'high' };
 
+    // How far the draft may move from the notes as typed. It never adds typos or
+    // slang the visitor did not use.
     const POLISH_LEVELS = [
-        { label: 'Raw', hint: 'Write like a phone-typed review: lowercase starts, the odd typo, sentence fragments, no polish at all. Do not sound edited.' },
-        { label: 'Casual', hint: 'Write casually and unevenly, like a real person tapping this out. Light informality, occasional fragment, no marketing gloss.' },
-        { label: 'Natural', hint: 'Write naturally with varied sentence lengths. Mostly clean but not obviously edited.' },
-        { label: 'Tidy', hint: 'Write clearly and correctly, with light polish, while still sounding like a person rather than a brand.' },
-        { label: 'Polished', hint: 'Write a well-structured, carefully worded review with clean grammar throughout.' }
+        { label: 'As typed', hint: 'Editing: keep the visitor\'s own sentences almost word for word. Only put them in a readable order.' },
+        { label: 'Light', hint: 'Editing: keep the visitor\'s wording and tone; join fragments and fix only what is hard to read.' },
+        { label: 'Natural', hint: 'Editing: tidy the notes into easy spoken sentences of uneven length, keeping their words where they work.' },
+        { label: 'Tidy', hint: 'Editing: clear, correct sentences with light polish, still in the visitor\'s own voice.' },
+        { label: 'Polished', hint: 'Editing: clean grammar and a clear order throughout, without adding anything the notes do not say.' }
     ];
 
     // Images after the first get a different subject so a batch reads as a set
@@ -71,27 +73,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     // match the labels on the Review Type dropdown.
     const SENTIMENT_GUIDE = {
         Positive: {
-            stars: '5 (4 only if the notes mention a real drawback)',
-            brief: 'a genuinely good visit. Warm and specific, never gushing; one small honest caveat is fine if the facts support it'
+            stars: '5 (4 if the notes mention a real drawback)',
+            brief: 'a good visit. Warm and plain, never gushing; keep any drawback the notes mention'
         },
         Average: {
             stars: '3',
-            brief: 'a mixed visit. Clear about what worked and what did not, in roughly equal measure; fair and calm, not grumpy'
+            brief: 'a mixed visit. Fair and calm about what worked and what did not'
         },
         Negative: {
-            stars: '1 (2 if some part was genuinely fine)',
-            brief: 'a disappointing visit. Calm, specific and fair: what went wrong and how it affected the visit, crediting anything that was fine. No insults, no exaggeration, and no claims of illegal, unhygienic or unsafe practice unless the visitor\'s notes state them'
+            stars: '1 (2 if the notes say some part was fine)',
+            brief: 'a disappointing visit. Calm and specific about what went wrong, crediting anything the notes say was fine. No insults, no exaggeration, and no claims of illegal, unhygienic or unsafe practice unless the notes state them'
         },
         Funny: {
             stars: '4 or 5, unless the notes describe a bad visit',
-            brief: 'a witty, good-natured review: a wry observation, gentle exaggeration or a punchline, while still telling the next visitor something useful. Never mock staff or other customers'
+            brief: 'a good-natured, wry telling of what the notes describe. The joke is in the wording, never in an invented event, and never at the expense of staff or other customers'
         }
     };
 
     const LENGTH_GUIDE = {
-        short: '1-2 sentences, about 15-35 words',
-        medium: '3-4 sentences, about 45-80 words',
-        long: '5-7 sentences, about 90-150 words'
+        short: '1-2 sentences, up to 35 words',
+        medium: '3-4 sentences, up to 80 words',
+        long: '5-7 sentences, up to 150 words'
     };
 
     // Lives in chrome.storage (the service worker reads it too). See background.js.
@@ -102,9 +104,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     // their own list, and each target remembers its own pick.
     const VIDEO_DURATION_CHOICES = {
         flow: [['12', '12 seconds (Flow maximum)'], ['10', '10 seconds']],
-        generic: [['8', '8 seconds (Veo maximum)'], ['5', '5 seconds'], ['10', '10 seconds'], ['12', '12 seconds']]
+        generic: [['8', '8 seconds (Veo maximum)'], ['5', '5 seconds'], ['10', '10 seconds'], ['12', '12 seconds']],
+        promo: [['8', '8 seconds (Veo maximum)'], ['5', '5 seconds'], ['10', '10 seconds'], ['12', '12 seconds']]
     };
-    const DEFAULT_VIDEO_DURATIONS = { flow: '12', generic: '8' };
+    const DEFAULT_VIDEO_DURATIONS = { flow: '12', generic: '8', promo: '8' };
     const PLACE_PHOTO_CACHE_LIMIT = 12;
 
     const providerSelect = document.getElementById('provider');
@@ -182,6 +185,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     const historyList = document.getElementById('historyList');
     const clearHistoryBtn = document.getElementById('clearHistoryBtn');
     const userVibeInput = document.getElementById('userVibe');
+    const noteStarters = document.getElementById('noteStarters');
+    const businessTypeSelect = document.getElementById('businessType');
+    const businessTypeHint = document.getElementById('businessTypeHint');
+    const sentimentHint = document.getElementById('sentimentHint');
+    const insightsContainer = document.getElementById('insightsContainer');
+    const insightsOutput = document.getElementById('insightsOutput');
+    const signLocationInput = document.getElementById('signLocation');
+    const signItemsInput = document.getElementById('signItems');
+    const { PlaceFacts, Signboard } = self;
     const loader = document.getElementById('loader');
     const resultsCard = document.getElementById('resultsCard');
     const reviewOutput = document.getElementById('reviewOutput');
@@ -219,6 +231,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     // The model's visual brief for the on-screen results: signature detail,
     // setting, extra shots and a spoken line. Feeds the image and video prompts.
     let currentVisual = null;
+    // What other visitors say, in the third person. Shown beside the review and
+    // never merged into it.
+    let currentInsights = null;
     // Same rule as videoPromptDirty, for the Flow character still prompt.
     let characterStillDirty = false;
     // The video length picked for each video target; see VIDEO_DURATION_CHOICES.
@@ -248,6 +263,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     let userReferenceImages = [];
     let imgbbApiKey = DEFAULT_IMGBB_API_KEY;
     let generationHistory = [];
+    // Notes belong to one visit. They are kept per place, so notes about one
+    // shop never end up in the review of the next.
+    let notesPlaceKey = '';
+    const notesByPlace = new Map();
 
     // ---------- Accordion ----------
     function setAccordionOpen(button, open) {
@@ -294,7 +313,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             autoDownloadImages: false,
             uploadToImgbb: false,
             vibe: '',
-            videoTarget: 'flow',
+            vibePlace: '',
+            videoTarget: 'promo',
             videoDurations: { ...DEFAULT_VIDEO_DURATIONS },
             videoAspect: 'auto',
             flowCharacter: FLOW_DEFAULT_CHARACTER,
@@ -337,6 +357,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             autoDownloadImages: autoDownloadImagesInput.checked,
             uploadToImgbb: uploadToImgbbInput.checked,
             vibe: userVibeInput.value,
+            vibePlace: notesPlaceKey,
             videoTarget: videoTargetSelect.value,
             videoDurations: { ...videoDurationByTarget },
             videoAspect: videoAspectSelect.value,
@@ -383,9 +404,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         stripMetadataInput.checked = prefs.stripMetadata !== undefined ? Boolean(prefs.stripMetadata) : true;
         autoDownloadImagesInput.checked = Boolean(prefs.autoDownloadImages);
         uploadToImgbbInput.checked = Boolean(prefs.uploadToImgbb);
-        userVibeInput.value = prefs.vibe || '';
+        // Notes saved before they were tied to a place could be about any shop.
+        notesPlaceKey = prefs.vibePlace || '';
+        userVibeInput.value = notesPlaceKey ? prefs.vibe || '' : '';
         // Saved prefs from before the video settings existed lack these keys.
-        videoTargetSelect.value = prefs.videoTarget === 'generic' ? 'generic' : 'flow';
+        videoTargetSelect.value = VIDEO_DURATION_CHOICES[prefs.videoTarget] ? prefs.videoTarget : 'promo';
         const savedDurations = prefs.videoDurations && typeof prefs.videoDurations === 'object' ? prefs.videoDurations : {};
         videoDurationByTarget = { ...DEFAULT_VIDEO_DURATIONS, ...savedDurations };
         renderVideoDurationOptions();
@@ -436,7 +459,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // The options depend on the target, so they are rebuilt on every target
     // change (dropdown.js re-syncs its listbox from the mutation).
     function renderVideoDurationOptions() {
-        const target = videoTargetSelect.value === 'generic' ? 'generic' : 'flow';
+        const target = videoTargetSelect.value;
         const fragment = document.createDocumentFragment();
         for (const [value, text] of VIDEO_DURATION_CHOICES[target]) {
             const option = document.createElement('option');
@@ -626,9 +649,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             } else if (el === flowCharacterInput) {
                 flowCharacterInput.value = normalizeCharacterTag(flowCharacterInput.value);
             }
+            if (el === sentimentSelect) updateSentimentHint();
             if (el === videoTargetSelect) renderVideoDurationOptions();
             if (el === videoDurationSelect) {
-                const target = videoTargetSelect.value === 'generic' ? 'generic' : 'flow';
+                const target = videoTargetSelect.value;
                 videoDurationByTarget[target] = videoDurationFor(target, videoDurationSelect.value);
             }
             if (el === videoTargetSelect || el === flowCharacterInput) updateVideoSettingsVisibility();
@@ -639,8 +663,42 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     polishLevelInput.addEventListener('input', updatePolishLabel);
 
+    // Corrections live on the place itself, so they follow it into the prompts,
+    // the signboard and the history.
+    businessTypeSelect.addEventListener('change', () => {
+        if (!currentPlaceInfo) return;
+        currentPlaceInfo.businessKey = businessTypeSelect.value;
+        delete currentPlaceInfo.signItems;
+        renderBusinessType(currentPlaceInfo);
+        refreshVideoPrompt();
+    });
+    signLocationInput.addEventListener('input', () => {
+        if (!currentPlaceInfo) return;
+        currentPlaceInfo.signLocation = PlaceFacts.stripPlusCodes(signLocationInput.value);
+        refreshVideoPrompt();
+    });
+    signItemsInput.addEventListener('input', () => {
+        if (!currentPlaceInfo) return;
+        currentPlaceInfo.signItems = signItemsInput.value.trim();
+        refreshVideoPrompt();
+    });
+
+    for (const { button, text } of PlaceFacts.NOTE_STARTERS) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'variant-tab';
+        chip.textContent = button;
+        chip.addEventListener('click', () => {
+            const before = userVibeInput.value.replace(/\s+$/, '');
+            userVibeInput.value = `${before}${before ? '\n' : ''}${text}`;
+            userVibeInput.focus();
+            savePreferences();
+        });
+        noteStarters.appendChild(chip);
+    }
+
     // Ctrl/Cmd+Enter generates from the settings, including while typing notes
-    // into Additional Context - but not from inside the results, where it
+    // about the visit - but not from inside the results, where it
     // would throw away edits to the review or the prompts without asking.
     document.addEventListener('keydown', (event) => {
         if (resultsCard.contains(event.target)) return;
@@ -959,6 +1017,22 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const n = starEl ? parseInt((starEl.getAttribute('aria-label') || '').trim(), 10) : NaN;
                 return n >= 1 && n <= 5 ? n : null;
             }
+            // "2 months ago" / "২ মাস আগে", next to the stars. Newer reviews say
+            // more about the shop as it is now, so they go to the model first.
+            function ageOf(el) {
+                const card = el.closest('[data-review-id]');
+                if (!card) return '';
+                const span = Array.from(card.querySelectorAll('span'))
+                    .find(s => !s.children.length && s.textContent.length < 30 && /(\bago|আগে)\s*$/.test(s.textContent));
+                return span ? clean(span.textContent) : '';
+            }
+            function ageInDays(age) {
+                const units = [[/minute|hour|মিনিট|ঘণ্টা|ঘন্টা/i, 0], [/day|দিন/i, 1], [/week|সপ্তাহ/i, 7], [/month|মাস/i, 30], [/year|বছর/i, 365]];
+                const unit = units.find(([pattern]) => pattern.test(age));
+                if (!unit) return Infinity;
+                const digits = age.replace(/[০-৯]/g, d => '০১২৩৪৫৬৭৮৯'.indexOf(d));
+                return unit[1] * (parseInt(digits, 10) || 1);
+            }
             const reviewEls = detailPane.querySelectorAll('.MyEned, .wiI7pd, [data-review-id] .wiI7pd');
             const bestByOpening = new Map();
             for (const el of reviewEls) {
@@ -968,12 +1042,18 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const key = text.slice(0, 60).toLowerCase();
                 const existing = bestByOpening.get(key);
                 if (!existing || existing.text.length < text.length) {
-                    bestByOpening.set(key, { text, stars: starsOf(el) || (existing ? existing.stars : null) });
+                    bestByOpening.set(key, { text, stars: starsOf(el) || (existing ? existing.stars : null), age: ageOf(el) || (existing ? existing.age : '') });
                 }
             }
-            const reviews = Array.from(bestByOpening.values())
-                .slice(0, 12)
-                .map(r => (r.stars ? `[${r.stars}\u2605] ${r.text}` : r.text));
+            const newest = Array.from(bestByOpening.values())
+                .map((r, i) => ({ ...r, i, days: ageInDays(r.age) }))
+                .sort((a, b) => (a.days === b.days ? a.i - b.i : a.days - b.days))
+                .slice(0, 12);
+            const reviews = newest.map(r => {
+                const tag = [r.stars ? `${r.stars}\u2605` : '', r.age].filter(Boolean).join(', ');
+                return tag ? `[${tag}] ${r.text}` : r.text;
+            });
+            const reviewStars = newest.map(r => r.stars).filter(Boolean);
             if (!reviews.length) missing.push('visitor reviews');
 
             // --- "People often mention" topics ---
@@ -1001,7 +1081,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             return {
                 name, address, rating, ratingValue, reviewCount, category,
-                priceLevel, openState, amenities, website, phone, reviews, topics, photos,
+                priceLevel, openState, amenities, website, phone, reviews, reviewStars, topics, photos,
                 missing
             };
         } catch (e) {
@@ -1011,7 +1091,74 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function placeKeyOf(info) {
         if (!info) return null;
-        return `${info.name || ''}|${info.address || ''}`;
+        // History saved before Plus Codes were dropped still carries them.
+        return `${info.name || ''}|${PlaceFacts.stripPlusCodes(info.address)}`;
+    }
+
+    // Maps puts the Plus Code in the address line. Nobody writes one in a
+    // review or paints one on a sign, so it goes no further than this.
+    function cleanScrapedAddress(data) {
+        if (!data.address || data.address === 'Address not found') return;
+        data.address = PlaceFacts.stripPlusCodes(data.address);
+        if (data.address) return;
+        data.address = 'Address not found';
+        data.missing = (Array.isArray(data.missing) ? data.missing : []).concat('address');
+    }
+
+    // The type picked in the place card wins; otherwise the shop's name decides.
+    function businessOf(info) {
+        const resolved = PlaceFacts.resolveBusiness(info);
+        const picked = info && PlaceFacts.businessType(info.businessKey);
+        return picked ? { ...resolved, type: picked, source: 'you', conflict: false } : resolved;
+    }
+
+    function businessLabel(business) {
+        // With no known trade, the Maps category is still better than "Shop".
+        return business.type === PlaceFacts.GENERAL && business.category ? business.category : business.type.label;
+    }
+
+    function signLocationOf(info) {
+        if (!info) return '';
+        if (typeof info.signLocation === 'string') return info.signLocation;
+        return info.address && info.address !== 'Address not found' ? PlaceFacts.areaOf(info.address) : '';
+    }
+
+    function signItemsOf(info) {
+        return info && typeof info.signItems === 'string' ? info.signItems : businessOf(info).type.items;
+    }
+
+    function renderBusinessType(info) {
+        const business = businessOf(info);
+        const fragment = document.createDocumentFragment();
+        for (const type of PlaceFacts.BUSINESS_TYPES.concat(PlaceFacts.GENERAL)) {
+            const option = document.createElement('option');
+            option.value = type.key;
+            option.textContent = type === PlaceFacts.GENERAL ? 'Other / not sure' : type.label;
+            fragment.appendChild(option);
+        }
+        businessTypeSelect.replaceChildren(fragment);
+        businessTypeSelect.value = business.type.key;
+
+        const maps = business.category ? ` Google Maps says "${business.category}".` : '';
+        businessTypeHint.textContent = business.source === 'you' ? `Set by you.${maps}`
+            : business.source === 'enterprise' ? `Guessed from "Enterprise" in the name.${maps} Change it if the shop sells something else.`
+            : business.source === 'name' ? `Worked out from the name.${maps}${business.conflict ? ' Check which one is right.' : ''}`
+            : business.source === 'category' ? 'From the Google Maps category, which is often wrong. Check it.'
+            : 'The name does not say. Pick the closest type.';
+        businessTypeHint.style.color = business.conflict ? '#b06000' : '';
+
+        signLocationInput.value = signLocationOf(info);
+        signItemsInput.value = signItemsOf(info);
+    }
+
+    function switchNotesTo(key) {
+        if (key === notesPlaceKey) return;
+        if (notesPlaceKey) notesByPlace.set(notesPlaceKey, userVibeInput.value);
+        // Typed before the place was read: those notes are about this place.
+        const typedEarly = notesPlaceKey ? '' : userVibeInput.value;
+        notesPlaceKey = key;
+        userVibeInput.value = notesByPlace.get(key) || typedEarly;
+        savePreferences();
     }
 
     function renderPlaceCard(data) {
@@ -1144,6 +1291,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         statusMessage.classList.add('hidden');
         generateBtn.disabled = false;
         renderPlaceCard(data);
+        renderBusinessType(data);
+        switchNotesTo(placeKeyOf(data));
+        updateSentimentHint();
         placeCard.classList.remove('hidden');
         updateReferenceSupportHint();
         syncStaleResults();
@@ -1243,6 +1393,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             return;
         }
+
+        cleanScrapedAddress(data);
 
         const matched = scrapeMatchesUrl(data, tab.url);
         if (auto && !matched && settleRetries < MAX_SETTLE_RETRIES) {
@@ -1350,6 +1502,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         currentVariants = [];
         activeVariantIndex = 0;
         currentVisual = null;
+        currentInsights = null;
+        renderInsights();
         resultsPlaceInfo = null;
         resultsPlaceKey = null;
         setImageContext(null);
@@ -1370,11 +1524,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     // ---------- Prompt construction (shared) ----------
-    // The review prompt is the product. It is built from three ideas:
-    // the persona decides what the visitor notices, the visitor's own notes are
-    // the ground truth, and every concrete claim must trace back to the notes,
-    // the scraped facts or the visitor reviews - so nothing in a review is made
-    // up. The same call also returns a small visual brief that the image and
+    // The review prompt is the product, and it is an editing job: the visitor
+    // was there, the model was not. So the visitor's notes are the only source
+    // for what happened. The scraped facts say what and where the place is;
+    // other people's reviews only inform the visual brief.
+    // With no notes there is no visit to write up, so the model returns a
+    // draft with blanks for the visitor to fill in instead of making one up.
+    // The same call also returns a small visual brief that the image and
     // video prompts reuse, which keeps all three describing the same place.
     function languageRule(mode) {
         if (mode === 'en') return 'Write the review and the spoken line in English.';
@@ -1386,57 +1542,107 @@ document.addEventListener('DOMContentLoaded', async () => {
         return 'If the address is in a non-English-speaking region, write the review and the spoken line in its dominant local language, in the everyday register locals use on Google Maps; otherwise use English.';
     }
 
+    // Shared by both kinds of draft: how it sounds, and what it says about where
+    // the place is.
+    const REVIEW_VOICE_RULES = [
+        'Voice',
+        '- Write the way this person would type it on their phone after going: everyday spoken words, uneven sentence lengths, straight to the point.',
+        '- Say each thing once and stop. No general remarks about why places like this are useful, no advice the notes do not give, no summing-up line.',
+        '- In Bangla use everyday cholito speech, with the English words people really use (service, quality, staff). Not literary, newspaper or advertising Bangla. Avoid stock phrases such as "মনে রাখার মতো", "সুবিধা হলো", "এক কথায়", "নিঃসন্দেহে".',
+        '- In any language skip marketing filler: "hidden gem", "nestled", "must-visit", "exceeded expectations", "top-notch", "highly recommend", "overall", "in conclusion".',
+        '- No em dashes, hashtags, headings or lists. No emojis unless the notes have them.',
+        '',
+        'Place and location',
+        '- The business type given is worked out from the shop\'s name, because Google Maps categories here are often wrong. Never describe the shop as the Maps category when the two differ.',
+        '- Do not write out the shop\'s full name; the review already sits on its page.',
+        '- Mention the location at most once, only when it helps, using only the road, market or area names given. Never add a landmark, distance or district.',
+        '- Never write a Plus Code, coordinates, a postcode or a link, and never explain how to search for, pin or save the place on the map.'
+    ];
+
     function buildReviewSystemPrompt(options) {
-        const { personaStyle, languageMode, polish } = options;
+        const { personaStyle, languageMode, polish, userVibe } = options;
         const focus = PERSONA_FOCUS[personaStyle] || PERSONA_FOCUS['Local Guide'];
+        const job = userVibe ? [
+            'You help a customer turn their own rough notes into the Google Maps review they meant to write. They went there; you did not. You are their editor, not the author.',
+            '',
+            'What the review may say',
+            '- Every experience, opinion, purchase, price and detail comes from the VISITOR\'S NOTES. Nothing else tells you what happened; the background is only for the visual brief.',
+            '- Never turn a place fact, a typical product of this trade, or another person\'s review into something this visitor saw, bought or felt.',
+            '- Short notes make a short review. When the notes run out, stop, even if that is well under the length limit.',
+            '- Keep the visitor\'s own words, dialect and way of putting things where they work. Keep their complaints as well as their praise.',
+            `- When the notes cover several things, lead with what a ${personaStyle} cares about: ${focus}. Ignore any part of that the notes do not mention.`,
+            ...(polish ? [`- ${polish.hint}`] : [])
+        ] : [
+            'You help a customer who went to a shop but does not know what to write. They have not told you anything about their visit yet, so you write a review with blanks for them to fill in.',
+            '',
+            'What the draft may say',
+            '- You know nothing about the visit. Every purchase, price, opinion, staff behaviour and result must be a blank in square brackets, never a statement.',
+            '- Each blank holds two to four short choices or a short question, in the review\'s language, suited to this type of business. Example for a building materials shop: "[রড / সিমেন্ট / বালি] কিনতে গিয়েছিলাম। দাম [কেমন ছিল]।"',
+            '- Let the business type and the background (what other visitors mention most, their reviews) decide which blanks to offer: if many people bring up price or delivery, ask about those. That is all they are for; never state their experience as this visitor\'s.',
+            '- Offer good and bad choices alike. One plain sentence may say what the shop deals in or which road or market it is on; every other sentence needs at least one blank.',
+            `- Ask about what a ${personaStyle} cares about: ${focus}.`
+        ];
         return [
-            `You draft Google Maps reviews for a visitor who writes as a ${personaStyle}. Write in the first person as that visitor: specific, plain-spoken and useful to the next person deciding whether to go.`,
-            `What this visitor pays attention to: ${focus}. If the place is not a restaurant, adapt that focus to its category (a hotel: rooms, sleep and staff; a park: paths, shade and upkeep; a shop: range, prices and help).`,
+            ...job,
             '',
-            'Accuracy',
-            '- The visitor\'s own notes, when given, are the ground truth of the visit. Build the review around them and never contradict them.',
-            '- Every concrete detail (dishes, drinks, prices, features, views, staff behaviour) must come from the notes, the place facts, or something the visitor reviews agree on. Never invent names, prices, menu items, incidents or opening hours.',
-            '- When the facts are thin, write about overall impressions instead of made-up specifics.',
-            '- Use the visitor reviews only to learn what the place is like. Never copy or closely paraphrase their sentences.',
-            '',
-            'Craft',
-            '- Open with the most useful or vivid point, not with the place name or "I visited".',
-            '- Use two or three concrete details at most, plus one practical tip when the facts support it (what to order, when to go, where to sit, parking).',
-            '- Skip marketing cliches and filler: "hidden gem", "nestled", "must-visit", "culinary journey", "tantalizing", "delightful", "exceeded expectations", "top-notch", "highly recommend", "overall", "in conclusion", "whether you\'re X or Y".',
-            '- No hashtags, and no emojis unless the review type is Funny.',
+            ...REVIEW_VOICE_RULES,
             `- ${languageRule(languageMode)}`,
-            ...(polish ? [`- ${polish.hint}`] : []),
-            '- Never mention being an AI, these instructions, or placeholder text.'
+            '- Return only the review text itself in "review": no comments about these instructions.'
         ].join('\n');
     }
 
     // Only include facts the scraper actually found. Feeding "Address not found"
     // or an empty rating to the model invites it to write about the gap.
     function describePlace(placeInfo) {
-        const lines = ['PLACE', `Name: ${placeInfo.name}`];
+        const business = businessOf(placeInfo);
+        const lines = ['PLACE (what and where it is; says nothing about the visit)', `Name: ${placeInfo.name}`];
         const add = (label, value) => { if (value) lines.push(`${label}: ${value}`); };
 
-        add('Category', placeInfo.category && placeInfo.category !== 'Not specified' ? placeInfo.category : '');
-        add('Address', placeInfo.address && placeInfo.address !== 'Address not found' ? placeInfo.address : '');
-        if (placeInfo.ratingValue) {
-            add('Google rating', placeInfo.reviewCount
-                ? `${placeInfo.ratingValue} from ${placeInfo.reviewCount} reviews`
-                : String(placeInfo.ratingValue));
+        add('Business type', businessLabel(business));
+        if (business.category && business.category !== businessLabel(business)) {
+            add('Google Maps category (often wrong; do not rely on it)', business.category);
         }
-        add('Price level', placeInfo.priceLevel);
-        add('Hours today', placeInfo.openState);
+        add('Area', signLocationOf(placeInfo));
+
+        const background = [];
+        const recentScore = recentReviewScore(placeInfo);
+        const addBackground = (label, value) => { if (value) background.push(`${label}: ${value}`); };
+        addBackground('Google rating', placeInfo.ratingValue
+            ? `${placeInfo.ratingValue}${placeInfo.reviewCount ? ` from ${placeInfo.reviewCount} reviews` : ''}` : '');
+        addBackground('Average of the reviews below', recentScore ? `${recentScore.average} from ${recentScore.count}` : '');
+        addBackground('Price level', placeInfo.priceLevel);
         if (Array.isArray(placeInfo.amenities) && placeInfo.amenities.length) {
-            add('Listed features', placeInfo.amenities.slice(0, 8).join(', '));
+            addBackground('Listed features', placeInfo.amenities.slice(0, 8).join(', '));
         }
         if (Array.isArray(placeInfo.topics) && placeInfo.topics.length) {
-            add('What visitors mention most (mentions)', placeInfo.topics.slice(0, 10).join(', '));
+            addBackground('What visitors mention most (mentions)', placeInfo.topics.slice(0, 10).join(', '));
         }
         const recent = Array.isArray(placeInfo.reviews) ? placeInfo.reviews : [];
-        if (recent.length) {
-            lines.push('', 'Recent visitor reviews (context only - never copy):');
-            recent.slice(0, 8).forEach(r => lines.push(`- ${r.replace(/\s+/g, ' ').slice(0, 350)}`));
+        recent.slice(0, 12).forEach(r => background.push(`- ${PlaceFacts.stripPlusCodes(r.replace(/\s+/g, ' ').slice(0, 350))}`));
+        if (background.length) {
+            lines.push('', 'BACKGROUND (other people\'s visits, never this visitor\'s)', ...background);
         }
         return lines.join('\n');
+    }
+
+    // Stars on the reviews Maps is showing; too few of them say nothing.
+    function recentReviewScore(info) {
+        const stars = info && Array.isArray(info.reviewStars) ? info.reviewStars : [];
+        if (stars.length < 3) return null;
+        return { count: stars.length, average: Math.round(stars.reduce((a, b) => a + b, 0) / stars.length * 10) / 10 };
+    }
+
+    // A review type far from what others report is worth a second look. It stays
+    // the visitor's call: their own visit may well have gone differently.
+    function updateSentimentHint() {
+        const score = recentReviewScore(currentPlaceInfo);
+        const type = sentimentSelect.value;
+        const clash = Boolean(score && ((score.average <= 2.7 && (type === 'Positive' || type === 'Funny'))
+            || (score.average >= 4.3 && type === 'Negative')));
+        sentimentHint.textContent = !score ? ''
+            : `The ${score.count} latest reviews on the page average ${score.average}\u2605.`
+                + (clash ? ' That does not match this type. Pick the one that fits your own visit.' : '');
+        sentimentHint.style.color = clash ? '#b06000' : '';
     }
 
     function clampVariantCount(raw) {
@@ -1450,29 +1656,45 @@ document.addEventListener('DOMContentLoaded', async () => {
         const sections = [describePlace(placeInfo)];
 
         if (userVibe) {
-            sections.push(`VISITOR'S OWN NOTES (ground truth - build the review around these)\n"${userVibe}"`);
+            sections.push(`VISITOR'S NOTES (the only source for what happened)\n${userVibe}`);
         }
 
+        const what = userVibe ? 'review' : 'fill-in draft';
         const task = [
             'TASK',
-            `Write ${count === 1 ? 'one review' : `${count} reviews`} of type "${sentiment}": ${guide.brief}.`,
-            `Length: ${LENGTH_GUIDE[reviewLength] || LENGTH_GUIDE.medium}.`,
-            `Star rating: ${guide.stars}. Give each review the whole-number rating its text actually supports.`
+            `Write ${count === 1 ? `one ${what}` : `${count} ${what}s`}${userVibe ? ` of type "${sentiment}": ${guide.brief}` : ''}.`,
+            `Length: ${LENGTH_GUIDE[reviewLength] || LENGTH_GUIDE.medium}. This is a limit, not a target.`,
+            userVibe
+                ? `Star rating: ${guide.stars}. Give the whole number the notes support; if the notes and the review type disagree, follow the notes.`
+                : 'Star rating: 0. The visitor picks the stars.'
         ];
         if (count > 1) {
-            task.push(`Each review must take a genuinely different angle - a different detail, opening and rhythm. Do not paraphrase one review ${count} times.`);
+            task.push(`Each ${what} must open differently and put things in a different order. They all tell the same visit, so none may add a detail the others would contradict.`);
         }
         if (Array.isArray(avoidPhrases) && avoidPhrases.length) {
             task.push(`Reviews this visitor wrote recently. Do not reuse their openings, phrasing or structure:\n${avoidPhrases.map(t => `- ${t.slice(0, 160)}`).join('\n')}`);
         }
         sections.push(task.join('\n'));
 
+        if (Array.isArray(placeInfo.reviews) && placeInfo.reviews.length) {
+            sections.push([
+                'REVIEW ANALYSIS (do this first; about the other visitors, not this one)',
+                '- insights.summary: one or two sentences, in the review\'s language, on what other visitors report. Third person ("visitors say..."). Weigh recent reviews more than old ones, and say so plainly when the reviews are mostly bad or disagree.',
+                '- insights.good / insights.bad: up to four short points each that the reviews really make, most repeated first. Leave a list empty rather than fill it.',
+                userVibe
+                    ? '- The analysis is shown separately. Do not carry any of it into the review.'
+                    : '- Build the draft\'s blanks from these points. Every point in insights.bad needs a blank asking how that went for this visitor.'
+            ].join('\n'));
+        }
+
         const visual = [
             'VISUAL BRIEF (always in English; it feeds the photo and video prompts)',
-            '- visual.signature: the single most photographable thing this place is known for - a specific dish, drink, view or feature - taken from what visitors mention most, the visitor reviews or the category. Concrete, under 15 words.',
-            '- visual.setting: one sentence on what the space physically looks like - layout, materials, light, typical crowd. Only what the facts support; stay generic for the category when unknown.',
+            '- visual.signature: the single most photographable thing this place is known for - a specific dish, drink, view or feature - taken from the business type, what visitors mention most or the visitor reviews. Concrete, under 15 words.',
+            '- visual.setting: one sentence on what the space physically looks like - layout, materials, light, typical crowd. Only what the facts support; stay generic for the business type when unknown.',
             '- visual.shots: three distinct photo ideas of this place, each a different subject or angle, each under 20 words.',
-            '- visual.spoken_line: one natural sentence (12 words max) this visitor would say on camera here, matching the review\'s tone and language. No hashtags or slogans.'
+            userVibe
+                ? '- visual.spoken_line: one natural sentence (12 words max) taken from the visitor\'s notes, in the review\'s language. No hashtags or slogans.'
+                : '- visual.spoken_line: an empty string.'
         ];
         if (includeImagePrompt) {
             visual.push('- image_prompt (one per review): a self-contained English photo prompt of 50-100 words matching that review. Lead with the main subject, then the setting, light and time of day, camera position and lens, and mood. Depict only details the facts support. No legible text, signage, logos or menus; people only incidental (from behind or out of focus), never identifiable faces.');
@@ -1485,8 +1707,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         sections.push([
             'OUTPUT',
             'Return exactly one JSON object and nothing else:',
-            `{"visual": {"signature": string, "setting": string, "shots": [string, string, string], "spoken_line": string}, "variants": [${variantShape}]}`,
-            `"variants" must contain exactly ${count} item${count === 1 ? '' : 's'}.`
+            `{"insights": {"summary": string, "good": [string], "bad": [string]}, "visual": {"signature": string, "setting": string, "shots": [string, string, string], "spoken_line": string}, "variants": [${variantShape}]}`,
+            `"variants" must contain exactly ${count} item${count === 1 ? '' : 's'}. With no visitor reviews, "insights" has an empty summary and empty lists.`
         ].join('\n'));
 
         return sections.join('\n\n');
@@ -1505,6 +1727,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         return {
             type: 'OBJECT',
             properties: {
+                insights: {
+                    type: 'OBJECT',
+                    properties: { summary: text, good: { type: 'ARRAY', items: text }, bad: { type: 'ARRAY', items: text } },
+                    required: ['summary', 'good', 'bad'],
+                    propertyOrdering: ['summary', 'good', 'bad']
+                },
                 visual: {
                     type: 'OBJECT',
                     properties: {
@@ -1528,8 +1756,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                     }
                 }
             },
-            required: ['visual', 'variants'],
-            propertyOrdering: ['visual', 'variants']
+            required: ['insights', 'visual', 'variants'],
+            propertyOrdering: ['insights', 'visual', 'variants']
         };
     }
 
@@ -1544,6 +1772,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         };
     }
 
+    function normalizeInsights(raw) {
+        const v = raw && typeof raw === 'object' ? raw : {};
+        const text = x => (typeof x === 'string' ? PlaceFacts.stripPlusCodes(x.replace(/\s+/g, ' ').trim()) : '');
+        const list = x => (Array.isArray(x) ? x : []).map(text).filter(Boolean).slice(0, 4);
+        const insights = { summary: text(v.summary), good: list(v.good), bad: list(v.bad) };
+        return insights.summary || insights.good.length || insights.bad.length ? insights : null;
+    }
+
     // Accepts the {"visual", "variants": [...]} shape we ask for, plus the older
     // {"review", "image_prompt"} shape, so a model that ignores the schema still
     // produces something usable.
@@ -1555,12 +1791,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const variants = rawVariants
             .map(v => {
-                if (typeof v === 'string') return { review: v.trim(), rating: null, imagePrompt: '' };
+                if (typeof v === 'string') return { review: PlaceFacts.dropPlusCodeSentences(v.trim()), rating: null, imagePrompt: '' };
                 const review = typeof v.review === 'string' ? v.review.trim()
                     : typeof v.text === 'string' ? v.text.trim() : '';
                 const ratingNum = Number(v.rating);
                 return {
-                    review,
+                    review: PlaceFacts.dropPlusCodeSentences(review),
                     rating: Number.isFinite(ratingNum) && ratingNum >= 1 && ratingNum <= 5 ? Math.round(ratingNum) : null,
                     imagePrompt: typeof v.image_prompt === 'string' ? v.image_prompt.trim() : ''
                 };
@@ -1568,7 +1804,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             .filter(v => v.review);
 
         if (!variants.length) throw new Error('Model returned no usable review text.');
-        return { variants, visual: normalizeVisual(parsed && parsed.visual) };
+        return { variants, visual: normalizeVisual(parsed && parsed.visual), insights: normalizeInsights(parsed && parsed.insights) };
     }
 
     function tryParseJsonText(text) {
@@ -2082,22 +2318,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // The street number and the post code are noise; the city is a look cue.
     function videoLocality(placeInfo) {
-        const address = (placeInfo || {}).address && placeInfo.address !== 'Address not found' ? String(placeInfo.address) : '';
-        return address
-            .split(',')
-            .map(part => part.trim().replace(/\s+\d[\d-]*$/, ''))
-            .filter(part => part && !/^[\d\s-]+$/.test(part))
-            .slice(-2)
-            .join(', ');
+        return signLocationOf(placeInfo).split(',').map(part => part.trim()).filter(Boolean).slice(-2).join(', ');
     }
 
     // "a Bangladeshi restaurant", or just "a venue" when the scraper missed it.
     // Maps writes categories in sentence case; a lone word like "Restaurant"
     // is a common noun, while a longer one may start with a proper adjective.
     function videoVenuePhrase(placeInfo) {
-        let category = cleanVideoText((placeInfo || {}).category);
-        if (!category || category === 'Not specified') return 'a venue';
-        if (!/\s/.test(category)) category = category.toLowerCase();
+        const business = businessOf(placeInfo);
+        let category = cleanVideoText(businessLabel(business));
+        if (!placeInfo || category === PlaceFacts.GENERAL.label) return 'a venue';
+        if (!/\s/.test(category) || business.type !== PlaceFacts.GENERAL) category = category.toLowerCase();
         return `${/^[aeiou]/i.test(category) ? 'an' : 'a'} ${category}`;
     }
 
@@ -2153,7 +2384,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     function videoSeconds(target, raw) {
-        return Number(videoDurationFor(target === 'generic' ? 'generic' : 'flow', raw));
+        return Number(videoDurationFor(target, raw));
     }
 
     // Shared by the video and still prompts so both describe the same moment.
@@ -2230,6 +2461,39 @@ document.addEventListener('DOMContentLoaded', async () => {
         return { text: lines.join('\n'), ratio: aspect.ratio, seconds };
     }
 
+    // An advert for the shop, not a visit to it: the finished signboard image is
+    // the first frame and the goods do the talking, so there is nobody on
+    // camera and nothing said about how a visit went.
+    function composePromoVideo(placeInfo, options) {
+        const info = placeInfo || {};
+        const { type } = businessOf(info);
+        const goods = signItemsOf(info) || 'the shop\'s goods';
+        const locality = videoLocality(info);
+        // Landscape or vertical only; the sign itself is landscape.
+        const aspect = videoAspect(options.videoAspect === 'auto' ? '16:9' : options.videoAspect, '', true);
+        const seconds = videoSeconds('promo', options.duration);
+        const windows = beatWindows(seconds, 4);
+        const text = [
+            `Animated shop advert for ${videoVenuePhrase(info)}${locality ? ` in ${locality}` : ''}: one continuous ${seconds}-second move from the signboard to the goods and back.`,
+            '',
+            'Start frame: the supplied signboard image. Its lettering stays exactly as supplied - same spelling, same position, sharp and still in every frame.',
+            `Goods: ${goods}. Blank, unbranded packaging, each item keeping its shape and count throughout.`,
+            `Set: a clean cream studio table under the sign, soft backdrop with accents of ${type.colour}.`,
+            'Camera: locked and smooth on a motion-control arm, 35mm, everything in focus, no handheld shake.',
+            'Timeline:',
+            `${windows[0]}: the signboard fills the frame and holds long enough to read.`,
+            `${windows[1]}: the camera eases down from the sign to the table as the painted goods become real ones, one after another.`,
+            `${windows[2]}: a slow glide along the row, light passing over each surface: ${goods}.`,
+            `${windows[3]}: the camera eases back until the sign and the goods share the frame, then holds still for the last second.`,
+            'Lighting: bright, even studio light with soft shadows and true colours.',
+            'Audio: light local percussion with one soft sound as each item lands. No speech.',
+            '',
+            `Format: ${aspect.ratio}, ${seconds} seconds, one continuous take with no cuts. ${aspect.framing}`,
+            'Avoid: people, hands, changed or extra lettering, prices, phone numbers, brand logos, watermark, subtitles, warped objects, sudden cuts.'
+        ].join('\n');
+        return { text, ratio: aspect.ratio, seconds };
+    }
+
     // The opening frame of the Flow video as a still: generate it in Flow with
     // the saved character, then start the video from it (Frames to Video) so
     // the face, outfit and place are locked in before anything moves.
@@ -2270,9 +2534,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         const ready = Boolean(place && variant);
         const options = currentVideoOptions();
         const flow = options.target === 'flow';
-        const video = ready
-            ? composeVideoPrompt(personaStyleSelect.value, place, promptOutput.value, currentVisual, options)
-            : null;
+        const promo = options.target === 'promo';
+        const video = !ready ? null : promo ? composePromoVideo(place, options)
+            : composeVideoPrompt(personaStyleSelect.value, place, promptOutput.value, currentVisual, options);
 
         if (!videoPromptDirty) videoPromptOutput.value = video ? video.text : '';
         if (!characterStillDirty) {
@@ -2284,6 +2548,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         videoPromptContainer.classList.toggle('hidden', !videoPromptOutput.value);
         characterStillContainer.classList.toggle('hidden', !flow || !characterStillOutput.value);
         videoSettingsNote.textContent = !video ? ''
+            : promo ? `Set your video tool to ${video.ratio} · ${video.seconds} s, and upload the signboard image as the first frame.`
             : flow ? `Set Google Flow to ${video.ratio} · ${video.seconds} s. ${normalizeCharacterTag(options.character)} is your saved Flow character.`
             : `Set your video tool to ${video.ratio} · ${video.seconds} s, and paste the Avoid line into its negative-prompt field.`;
     }
@@ -2418,7 +2683,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             return { ...normalizeReviewResult(tryParseJsonText(text)), thoughts };
         } catch (_) {
             // A model that ignored the JSON instruction still wrote a review.
-            return { variants: [{ review: text.trim(), rating: null, imagePrompt: '' }], visual: normalizeVisual(null), thoughts };
+            return { variants: [{ review: PlaceFacts.dropPlusCodeSentences(text.trim()), rating: null, imagePrompt: '' }], visual: normalizeVisual(null), thoughts };
         }
     }
 
@@ -2727,6 +2992,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             imagePrompt: entry.imagePrompt || ''
         }];
         currentVisual = entry.visual || null;
+        currentInsights = entry.insights || null;
+        renderInsights();
         // Older entries carry only the name; one that names the place on the
         // map is taken to be that place rather than flagged as elsewhere.
         const sameNameAsMap = !entry.placeInfo && currentPlaceInfo && entry.place === currentPlaceInfo.name;
@@ -2747,7 +3014,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     function placeSlugOf(name) {
-        return String(name || 'place').replace(/[^a-z0-9]/gi, '_').toLowerCase();
+        return String(name || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '') || 'place';
     }
 
     // Lets "Re-render Images" draw a loaded entry's prompt with the current
@@ -2766,14 +3033,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             openaiKey: openaiApiKeyInput.value.trim(),
             baseUrl: getOpenaiBaseUrl(),
             options,
+            place: info,
             placeSlug: placeSlugOf(info && info.name)
         };
     }
 
     function placeSnapshot(info) {
         if (!info) return null;
-        const { name, address, category, reviewCount, priceLevel } = info;
-        return { name, address, category, reviewCount, priceLevel };
+        const { name, address, category, reviewCount, priceLevel, businessKey, signLocation, signItems } = info;
+        return { name, address, category, reviewCount, priceLevel, businessKey, signLocation, signItems };
     }
 
     // Feeds the last few reviews back as negative examples so the model stops
@@ -2870,6 +3138,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     // ---------- Results rendering ----------
+    function renderInsights() {
+        const v = currentInsights;
+        insightsContainer.classList.toggle('hidden', !v);
+        insightsOutput.textContent = !v ? '' : [
+            v.summary,
+            v.good.length ? `\uD83D\uDC4D ${v.good.join(' · ')}` : '',
+            v.bad.length ? `\uD83D\uDC4E ${v.bad.join(' · ')}` : ''
+        ].filter(Boolean).join('\n');
+    }
+
+    function countBlanks(text) {
+        return (String(text || '').match(/\[[^\[\]\n]+\]/g) || []).length;
+    }
+
     function selectVariant(index) {
         if (!currentVariants[index]) return;
         activeVariantIndex = index;
@@ -2886,7 +3168,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         const words = variant.review.trim().split(/\s+/).filter(Boolean).length;
-        reviewMeta.textContent = `${words} word${words === 1 ? '' : 's'} · ${variant.review.length} characters`;
+        const blanks = countBlanks(variant.review);
+        reviewMeta.textContent = `${words} word${words === 1 ? '' : 's'} · ${variant.review.length} characters`
+            + (blanks ? ` · ${blanks} blanks for you to fill in` : '');
 
         Array.from(variantTabs.children).forEach((tab, i) => {
             tab.classList.toggle('active', i === index);
@@ -3006,7 +3290,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     // One image failing (a 503, usually) should not cost the whole batch, so a
     // slot is self-contained and can be re-run on its own.
     async function runImageSlot(slot, index, ctx, promptText) {
-        const { provider, geminiKey, openaiKey, baseUrl, options, placeSlug } = ctx;
+        const { provider, geminiKey, openaiKey, baseUrl, options, placeSlug, place } = ctx;
+        // The first image is always the signboard design, however many are asked
+        // for; the review's own pictures follow it.
+        const sign = index === 0;
 
         slot.buttons.innerHTML = '';
         slot.img.style.display = '';
@@ -3015,6 +3302,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const slotOptions = {
             ...options,
+            // The sign needs clean artwork, not a photo of the venue.
+            ...(sign ? { aspectRatio: Signboard.SIGN_ASPECT, referenceImages: [], useWebGrounding: false, useImageGrounding: false } : {}),
             onRetry: (attempt, max, wait) => {
                 slot.status.style.color = '#b06000';
                 slot.status.textContent = `Model busy — retry ${attempt}/${max} in ${Math.ceil(wait / 1000)}s…`;
@@ -3022,10 +3311,22 @@ document.addEventListener('DOMContentLoaded', async () => {
         };
 
         try {
-            const prompt = composeImagePrompt(promptText, slotOptions, index);
+            const prompt = sign
+                ? Signboard.artworkPrompt(businessOf(place).type, signItemsOf(place))
+                : composeImagePrompt(promptText, slotOptions, index - 1);
             const raw = provider === 'openai'
                 ? await generateImageViaOpenAI(openaiKey, baseUrl, prompt, slotOptions)
                 : await generateImageViaGemini(geminiKey, prompt, slotOptions);
+            if (sign) {
+                const blob = await Signboard.compose(raw, {
+                    name: place.name,
+                    location: signLocationOf(place),
+                    colour: businessOf(place).type.colour
+                });
+                attachImageActions(slot, blob, `Signboard_${placeSlug}.png`, slotOptions);
+                slot.status.textContent = 'Signboard design, for printing or adverts. For Google Maps, take a photo of the real sign.';
+                return;
+            }
             const { blob, stripped } = slotOptions.stripMetadata
                 ? await stripImageMetadata(raw)
                 : { blob: raw, stripped: false };
@@ -3047,11 +3348,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     async function renderImages(promptText) {
-        if (!lastImageContext || !promptText.trim()) return;
+        if (!lastImageContext) return;
         const ctx = lastImageContext;
 
         imagesContainer.innerHTML = '';
-        const count = Math.max(1, Math.min(4, parseInt(imageCountInput.value, 10) || 1));
+        // Without a prompt there is nothing to draw beyond the signboard.
+        const count = promptText.trim() ? Math.max(1, Math.min(4, parseInt(imageCountInput.value, 10) || 1)) : 1;
         const slots = Array.from({ length: count }, (_, i) => createImageSlot(i));
 
         let done = 0;
@@ -3088,7 +3390,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             personaStyle: personaStyleSelect.value,
             languageMode: languageModeSelect.value,
             reviewLength: lengthSelect.value,
-            userVibe: userVibeInput.value.trim(),
+            // Too little to go on counts as no notes, and gets the fill-in draft.
+            userVibe: PlaceFacts.hasVisitNotes(userVibeInput.value) ? PlaceFacts.visitNotes(userVibeInput.value) : '',
             polish: polishLevelForValue(polishLevelInput.value),
             variantCount: variantCountSelect.value,
             avoidPhrases: avoidRepeatsInput.checked ? recentReviewTexts(3) : [],
@@ -3177,8 +3480,18 @@ document.addEventListener('DOMContentLoaded', async () => {
                 );
             }
 
+            if (!options.userVibe) {
+                // A draft without blanks would be a visit the model made up.
+                result.variants = result.variants.filter(v => countBlanks(v.review) >= 2).map(v => ({ ...v, rating: null }));
+                if (!result.variants.length) throw new Error('the model did not leave blanks to fill in. Try again, or add a few notes from your visit.');
+            }
+
             currentVariants = result.variants;
             currentVisual = result.visual || null;
+            // Without scraped reviews there is nothing to analyse, whatever the
+            // model says.
+            currentInsights = Array.isArray(place.reviews) && place.reviews.length ? result.insights || null : null;
+            renderInsights();
             resultsPlaceInfo = place;
             resultsPlaceKey = placeKeyOf(place);
             renderVariants();
@@ -3204,6 +3517,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 rating: currentVariants[0].rating,
                 imagePrompt: currentVariants[0].imagePrompt || '',
                 visual: currentVisual,
+                insights: currentInsights,
                 placeInfo: placeSnapshot(place)
             });
 
@@ -3214,7 +3528,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
 
             const promptText = currentVariants[activeVariantIndex].imagePrompt;
-            if (enableImages && promptText) {
+            if (enableImages) {
                 promptOutputContainer.style.display = 'block';
                 loader.textContent = 'Preparing reference photos…';
                 options.referenceImages = await referencesReady;
@@ -3223,6 +3537,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     provider, geminiKey, openaiKey,
                     baseUrl: getOpenaiBaseUrl(),
                     options,
+                    place,
                     placeSlug: placeSlugOf(place.name)
                 });
                 await renderImages(promptText);
@@ -3272,6 +3587,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     autoPasteBtn.addEventListener('click', async () => {
         const reviewText = reviewOutput.value;
         if (!reviewText) return;
+        if (countBlanks(reviewText)) {
+            showError('Fill in the [blanks] with what really happened before pasting.');
+            reviewOutput.focus();
+            return;
+        }
 
         const tab = await getPanelTab();
         if (!tab || !self.MapsUrl.isMapsUrl(tab.url)) {

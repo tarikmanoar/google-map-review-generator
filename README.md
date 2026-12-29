@@ -12,6 +12,16 @@ AI-Powered Generation: Leverages the Gemini API to write contextual reviews base
 
 Customizable Sentiments: Choose the tone of your review: Positive (5-star), Average (3-star), Negative (1-star), or Funny & Witty.
 
+Your Notes, Your Review: Type rough notes about your visit and the review says what you said, in your words. Without notes you get a draft with [blanks], built from the shop's name, type, area and what other visitors mention. Auto-paste waits until the blanks are filled in.
+
+Review Analysis: The latest reviews on the page are read newest first and summed up as what other visitors praise and complain about. Complaints shape the blanks in a draft, and the panel says so when the review type you picked is far from what others report.
+
+Name Before Category: Google Maps categories are often wrong, so the business type is worked out from the shop's name and shown for you to correct. Plus Codes never reach a prompt or a review.
+
+Signboard Design: The first image is always a flat, print-ready sign with the shop's name, location and goods. The lettering is drawn by the extension, not the image model, so Bangla names are spelled correctly. It is a design, not a photo of the shop: for Google Maps, photograph the real sign.
+
+Shop Advert Video: A video prompt that starts from the signboard and moves to the goods, with nobody on camera.
+
 Image Prompts: Automatically generates a descriptive image generation prompt (perfect for Midjourney or DALL-E) based on the location's characteristics.
 
 Privacy First: Your Gemini API key is saved securely in your browser using chrome.storage.local. No data is sent to third-party servers aside from the direct call to Google's Gemini API.
@@ -83,3 +93,7 @@ Gemini API: Generative AI via gemini-2.5-flash.
 📝 License
 
 This project is open-source and free to use or modify for personal and educational purposes.
+
+🧪 Tests
+
+node --test
