@@ -1,0 +1,45 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+require('../place-facts');
+require('../image-prompts');
+const { composeImagePrompt: prompt } = globalThis.ImagePrompts;
+const shop = { name: 'M/s Bappy Enterprise', category: 'Gas station', address: '8V46+Q4J, Maheshpur 7340' };
+
+test('a conflicting legacy scene cannot turn the photo set back into a pump', () => {
+    const options = { varyImages: true, shots: ['gas station', 'red nozzle', 'diesel dispenser'] };
+    const list = [0, 1, 2].map(i => prompt('Fuel station in Maheshpur', options, i, shop));
+    assert.match(list[0], /Wide .*loading path/);
+    assert.match(list[1], /Close .*steel rods/);
+    assert.match(list[2], /Medium .*cement sacks/);
+    for (const text of list) {
+        assert.match(text, /Hardware and building materials shop, Maheshpur/);
+        assert.doesNotMatch(text, /7340|8V46|fuel|nozzle|dispenser|gas station|seating/i);
+    }
+});
+
+test('all three shot ideas are used once and repetition remains an explicit choice', () => {
+    const info = { name: 'New Jolly Jewellers' };
+    const options = { varyImages: true, shots: ['aisle', 'gold links', 'display case'], imageStyle: 'night-vibrant' };
+    options.shots.forEach((shot, i) => {
+        const text = prompt('wood panelling', options, i, info);
+        assert.ok(text.includes(shot));
+        assert.ok(!text.includes(options.shots[(i + 1) % 3]));
+        assert.match(text, /wood panelling.*Night exposure/);
+    });
+    options.varyImages = false;
+    assert.equal(prompt('', options, 0, info), prompt('', options, 2, info));
+});
+
+test('missing or identical shots have fallbacks and edited goods take priority', () => {
+    const opts = { varyImages: true, shots: ['barber chair', 'barber chair', 'barber chair'] };
+    const salon = { name: 'Star Salon' };
+    assert.match(prompt('', opts, 1, salon), /scissors/);
+    assert.match(prompt('', opts, 2, salon), /footrest/);
+    assert.match(prompt('', opts, 1, { ...shop, signItems: 'paint tins, hammers' }), /hammers/);
+    assert.match(PlaceFacts.signItemsOf({ name: 'PizzaBurg' }), /pizza/);
+    for (const { key } of PlaceFacts.BUSINESS_TYPES) {
+        for (const i of [0, 1, 2]) {
+            assert.doesNotMatch(prompt('', { varyImages: true }, i, { businessKey: key }), /undefined|Subject: \./);
+        }
+    }
+});

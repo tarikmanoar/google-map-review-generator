@@ -632,7 +632,7 @@
                 <label class="inline-check">
                     <input type="checkbox" id="varyImages" checked> Vary the shot for each image
                 </label>
-                <p class="helper-text">Without this, every image uses the identical prompt and they come back near-identical.</p>
+                <p class="helper-text">After the signboard, vary the layout view, close detail and side view. Turn off to repeat the first photo prompt.</p>
             </div>
             <div id="groundingGroup">
                 <div class="field-group">
@@ -754,7 +754,7 @@
         <div class="field-group" id="promptOutputContainer">
             <label for="promptOutput">Image Generation Prompt</label>
             <textarea id="promptOutput"></textarea>
-            <p class="helper-text">Used for every image after the signboard. Editable: change it and re-render without regenerating the review.</p>
+            <p class="helper-text">Shared setting for photos after the signboard. Edit it and re-render. To change the sign, edit the location and goods in Image Generation Settings.</p>
             <div class="button-row">
                 <button id="regenerateImagesBtn" class="secondary">Re-render Images</button>
                 <button id="copyImagePromptBtn" class="tonal">Copy Image Prompt</button>
@@ -797,6 +797,7 @@
     <script src="maps-url.js"></script>
     <script src="place-facts.js"></script>
     <script src="review-prompts.js"></script>
+    <script src="image-prompts.js"></script>
     <script src="video-prompts.js"></script>
     <script src="signboard.js"></script>
     <script src="sidepanel.js"></script>

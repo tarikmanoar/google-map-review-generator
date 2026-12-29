@@ -173,7 +173,20 @@
     }
 
     function signItemsOf(info) {
-        return info && typeof info.signItems === 'string' ? stripPlusCodes(info.signItems) : businessOf(info).type.items;
+        if (typeof info?.signItems === 'string') return stripPlusCodes(info.signItems);
+        const { type } = businessOf(info);
+        if (type.key === 'restaurant' && /pizza|পিৎজা|পিজ্জা/i.test(info?.name)) return 'a pizza with a slice cut out, a pizza cutter, tomatoes, a wedge of cheese';
+        return type.items;
+    }
+
+    // A saved or model-proposed scene can repeat the Maps category that
+    // the name or the visitor corrected. Reject that cue, not the whole set.
+    function conflictsWithTrade(info, text) {
+        const business = businessOf(info);
+        const wrong = matchType(business.category);
+        if (!wrong || wrong === business.type) return false;
+        return wrong.match.test(norm(text)) || (wrong.key === 'fuel'
+            && /\b(?:dispenser|nozzle|refuel|diesel|gasoline)\b|তেল (?:নিতে|নেওয়া)|পাম্পটা|ডিজেল/iu.test(norm(text)));
     }
 
     // ---------- Visit notes ----------
@@ -218,6 +231,6 @@
     root.PlaceFacts = {
         BUSINESS_TYPES, GENERAL, NOTE_STARTERS,
         stripPlusCodes, hasPlusCode, dropPlusCodeSentences, areaOf,
-        businessType, resolveBusiness, businessOf, businessLabel, signLocationOf, signItemsOf, visitNotes, hasVisitNotes, claimsVisit
+        businessType, resolveBusiness, conflictsWithTrade, businessOf, businessLabel, signLocationOf, signItemsOf, visitNotes, hasVisitNotes, claimsVisit
     };
 })(typeof self !== 'undefined' ? self : globalThis);

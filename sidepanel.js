@@ -49,16 +49,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         { label: 'Polished', hint: 'The notes: clean grammar and a clear order throughout, without inventing anything.' }
     ];
 
-    // Images after the first get a different subject so a batch reads as a set
-    // rather than four attempts at the same photo. These are the fallback; the
-    // model's own place-specific shot list is used when it returned one.
-    const SHOT_VARIATIONS = [
-        'Wide establishing shot showing the venue and its surroundings',
-        'Close-up detail shot of the signature offering or centrepiece',
-        'Interior shot capturing the seating, lighting and atmosphere',
-        'Candid shot from a visitor\'s eye level, slightly off-centre framing'
-    ];
-
     const { buildReviewSystemPrompt, buildReviewUserPrompt, clampVariantCount, finishDrafts } = ReviewPrompts;
 
     const KEEP_PANEL_KEY = 'keepPanelOnAllTabs';
@@ -1858,28 +1848,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const collapseSpace = value => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
 
-    const IMAGE_STYLE_HINTS = {
-        photorealistic: 'Photorealistic photograph: natural available light, true-to-life colour, real textures and small imperfections, no CGI or over-processed HDR look',
-        cinematic: 'Cinematic photograph: shaped directional light, rich contrast, wide dynamic range, subtle film grain',
-        'golden-hour': 'Golden-hour photograph: low warm sun, long soft shadows, gentle haze and glow',
-        'night-vibrant': 'Night photograph: practical and neon light sources, deep saturated shadows, clean highlights'
-    };
-    // Image models garble lettering, so signage and menus come out as noise.
-    const IMAGE_GUARD = 'No legible text, logos or watermarks.';
+    const { composeImagePrompt } = ImagePrompts;
     const REFERENCE_HINT = 'Use the supplied reference photographs for the venue\'s real appearance, materials and layout. Do not reproduce recognisable faces.';
-
-    // The first image is the model's own prompt, untouched. With "vary" on,
-    // each further image leads with a different shot - the model's own list
-    // for this place when it gave one - and keeps the first prompt as the
-    // description of the place, so the batch reads as one visit.
-    function composeImagePrompt(promptText, options, index) {
-        const base = collapseSpace(promptText).replace(/[.\s]+$/, '');
-        const style = IMAGE_STYLE_HINTS[options.imageStyle] || IMAGE_STYLE_HINTS.photorealistic;
-        if (!options.varyImages || index === 0) return `${base}. ${style}. ${IMAGE_GUARD}`;
-        const shots = Array.isArray(options.shots) ? options.shots : [];
-        const shot = (shots[index - 1] || SHOT_VARIATIONS[(index - 1) % SHOT_VARIATIONS.length]).replace(/[.\s]+$/, '');
-        return `${shot}. Same place, materials, palette and light as this description: ${base}. ${style}. ${IMAGE_GUARD}`;
-    }
 
     function currentVideoOptions() {
         return {
@@ -2525,7 +2495,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const variant = currentVariants[index];
 
         reviewOutput.value = variant.review;
-        promptOutput.value = variant.imagePrompt || promptOutput.value;
+        promptOutput.value = variant.imagePrompt || '';
 
         if (variant.rating) {
             ratingBadge.textContent = `Suggested: ${variant.rating}★`;
@@ -2667,8 +2637,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const slotOptions = {
             ...options,
-            // The sign needs clean artwork, not a photo of the venue.
-            ...(sign ? { aspectRatio: Signboard.SIGN_ASPECT, referenceImages: [], useWebGrounding: false, useImageGrounding: false } : {}),
+            ...(sign ? { aspectRatio: Signboard.SIGN_ASPECT, useWebGrounding: false, useImageGrounding: false } : {}),
             onRetry: (attempt, max, wait) => {
                 slot.status.style.color = '#b06000';
                 slot.status.textContent = `Model busy — retry ${attempt}/${max} in ${Math.ceil(wait / 1000)}s…`;
@@ -2676,16 +2645,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         };
 
         try {
-            const render = prompt => (provider === 'openai'
-                ? generateImageViaOpenAI(openaiKey, baseUrl, prompt, slotOptions)
-                : generateImageViaGemini(geminiKey, prompt, slotOptions));
+            const render = (prompt, settings = slotOptions) => (provider === 'openai'
+                ? generateImageViaOpenAI(openaiKey, baseUrl, prompt, settings)
+                : generateImageViaGemini(geminiKey, prompt, settings));
             if (sign) {
-                const { type } = businessOf(place);
+                const business = businessOf(place);
+                const type = { ...business.type, label: businessLabel(business) };
                 const goods = signItemsOf(place);
                 const shopfront = slotOptions.signStyle !== 'flat';
                 const [artwork, scene] = await Promise.all([
-                    render(Signboard.artworkPrompt(goods)),
-                    shopfront ? render(Signboard.shopfrontPrompt(type, goods)) : null
+                    // Only the building should match reference photos.
+                    render(Signboard.artworkPrompt(goods), { ...slotOptions, referenceImages: [] }),
+                    shopfront ? render(Signboard.shopfrontPrompt(type, goods, signLocationOf(place))) : null
                 ]);
                 const blob = await Signboard.compose({
                     artwork, scene,
@@ -2697,7 +2668,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 slot.status.textContent = shopfront ? 'Shopfront with its signboard, marked as an AI demo.' : 'Flat signboard design, ready to print.';
                 return;
             }
-            const raw = await render(composeImagePrompt(promptText, slotOptions, index - 1));
+            const raw = await render(composeImagePrompt(promptText, slotOptions, index - 1, place));
             const { blob, stripped } = slotOptions.stripMetadata
                 ? await stripImageMetadata(raw)
                 : { blob: raw, stripped: false };
@@ -2720,11 +2691,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     async function renderImages(promptText) {
         if (!lastImageContext) return;
-        const ctx = lastImageContext;
+        const ctx = { ...lastImageContext, place: placeSnapshot(lastImageContext.place), options: { ...lastImageContext.options } };
 
         imagesContainer.innerHTML = '';
-        // Without a prompt there is nothing to draw beyond the signboard.
-        const count = promptText.trim() ? Math.max(1, Math.min(4, parseInt(imageCountInput.value, 10) || 1)) : 1;
+        // Each slot has a trade-specific fallback even on plain-text replies.
+        const count = Math.max(1, Math.min(4, parseInt(imageCountInput.value, 10) || 1));
         const slots = Array.from({ length: count }, (_, i) => createImageSlot(i));
 
         let done = 0;
@@ -2855,6 +2826,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             currentVariants = finishDrafts(result, options);
             if (!currentVariants.length) throw new Error('The model returned no grounded draft. Add a detail about your visit or try again.');
             currentVisual = result.visual || null;
+            if (enableImages) {
+                for (const variant of currentVariants) {
+                    if (!variant.imagePrompt || PlaceFacts.conflictsWithTrade(place, variant.imagePrompt)) {
+                        const setting = currentVisual?.setting;
+                        variant.imagePrompt = setting && !PlaceFacts.conflictsWithTrade(place, setting)
+                            ? setting : businessLabel(businessOf(place));
+                    }
+                }
+            }
             // Without scraped reviews there is nothing to analyse, whatever the
             // model says.
             currentInsights = Array.isArray(place.reviews) && place.reviews.length ? result.insights || null : null;
@@ -2939,6 +2919,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 imageQuality: imageQualitySelect.value,
                 imageModel: getSelectedImageModel(lastImageContext.provider),
                 varyImages: varyImagesInput.checked,
+                usePlacePhotos: usePlacePhotosInput.checked && placeKeyOf(lastImageContext.place) === placeKeyOf(currentPlaceInfo),
                 stripMetadata: stripMetadataInput.checked,
                 autoDownloadImages: autoDownloadImagesInput.checked,
                 uploadToImgbb: uploadToImgbbInput.checked
