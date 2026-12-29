@@ -184,9 +184,19 @@
         return said.split(/\s+/).filter(word => /[\p{L}\p{N}]/u.test(word)).length >= MIN_NOTE_WORDS;
     }
 
+    // First-person visit talk. An overview is written without any account of a
+    // visit, so finding this in one means the model made the visit up.
+    const VISIT_CLAIM_BN = new RegExp('(?<![\\p{L}\\p{M}])(?:আমি|আমার|গিয়েছিলাম|গেছিলাম|গেলাম|কিনেছি|কিনেছিলাম|কিনলাম|কিনছি|খেয়েছি|খেয়েছিলাম|খেলাম|নিয়েছি|নিয়েছিলাম|নিলাম|পেয়েছি|পেলাম)(?![\\p{L}\\p{M}])'.normalize('NFC'), 'u');
+    const VISIT_CLAIM_EN = /\b(I|I['’](ve|m|d)|[Mm]y|[Ww]e)\b/;
+
+    function claimsVisit(text) {
+        const value = norm(text);
+        return VISIT_CLAIM_BN.test(value) || VISIT_CLAIM_EN.test(value);
+    }
+
     root.PlaceFacts = {
         BUSINESS_TYPES, GENERAL, NOTE_STARTERS,
         stripPlusCodes, hasPlusCode, dropPlusCodeSentences, areaOf,
-        businessType, resolveBusiness, visitNotes, hasVisitNotes
+        businessType, resolveBusiness, visitNotes, hasVisitNotes, claimsVisit
     };
 })(typeof self !== 'undefined' ? self : globalThis);

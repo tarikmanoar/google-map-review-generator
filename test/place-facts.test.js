@@ -72,3 +72,10 @@ test('short Bangla trade words do not match inside other names', () => {
     assert.equal(typeOf('ভাই ভাই রড ঘর', '').type.key, 'hardware');
     assert.equal(typeOf('চালের আড়ত', '').type.key, 'grocery');
 });
+
+test('an overview that claims a visit is caught', () => {
+    assert.equal(P.claimsVisit('গত সপ্তাহে সিমেন্ট কিনতে গিয়েছিলাম।'), true);
+    assert.equal(P.claimsVisit('We ordered ten bags.'), true);
+    assert.equal(P.claimsVisit('অনেকে বলে দাম ঠিক আছে, তবে ডেলিভারি দেরি হয়।'), false);
+    assert.equal(P.claimsVisit('Visitors mention fair prices and slow delivery. IT is not sold here.'), false);
+});

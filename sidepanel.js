@@ -42,11 +42,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     // How far the draft may move from the notes as typed. It never adds typos or
     // slang the visitor did not use.
     const POLISH_LEVELS = [
-        { label: 'As typed', hint: 'Editing: keep the visitor\'s own sentences almost word for word. Only put them in a readable order.' },
-        { label: 'Light', hint: 'Editing: keep the visitor\'s wording and tone; join fragments and fix only what is hard to read.' },
-        { label: 'Natural', hint: 'Editing: tidy the notes into easy spoken sentences of uneven length, keeping their words where they work.' },
-        { label: 'Tidy', hint: 'Editing: clear, correct sentences with light polish, still in the visitor\'s own voice.' },
-        { label: 'Polished', hint: 'Editing: clean grammar and a clear order throughout, without adding anything the notes do not say.' }
+        { label: 'As typed', hint: 'The notes: keep the visitor\'s own sentences almost word for word. Only put them in a readable order.' },
+        { label: 'Light', hint: 'The notes: keep the visitor\'s wording and tone; join fragments and fix only what is hard to read.' },
+        { label: 'Natural', hint: 'The notes: tidy the notes into easy spoken sentences of uneven length, keeping their words where they work.' },
+        { label: 'Tidy', hint: 'The notes: clear, correct sentences with light polish, still in the visitor\'s own voice.' },
+        { label: 'Polished', hint: 'The notes: clean grammar and a clear order throughout, without inventing anything.' }
     ];
 
     // Images after the first get a different subject so a batch reads as a set
@@ -91,9 +91,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
 
     const LENGTH_GUIDE = {
-        short: '1-2 sentences, up to 35 words',
-        medium: '3-4 sentences, up to 80 words',
-        long: '5-7 sentences, up to 150 words'
+        short: '1-2 sentences, about 15-35 words',
+        medium: '3-5 sentences, about 45-80 words',
+        long: '6-9 sentences, about 90-150 words'
     };
 
     // Lives in chrome.storage (the service worker reads it too). See background.js.
@@ -193,6 +193,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const insightsOutput = document.getElementById('insightsOutput');
     const signLocationInput = document.getElementById('signLocation');
     const signItemsInput = document.getElementById('signItems');
+    const signStyleSelect = document.getElementById('signStyle');
     const { PlaceFacts, Signboard } = self;
     const loader = document.getElementById('loader');
     const resultsCard = document.getElementById('resultsCard');
@@ -296,6 +297,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             imageQuality: '1K',
             aspectRatio: '1:1',
             imageStyle: 'photorealistic',
+            signStyle: 'shopfront',
             openaiImageModel: '',
             geminiImageModel: '',
             geminiModel: '',
@@ -340,6 +342,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             imageQuality: imageQualitySelect.value,
             aspectRatio: aspectRatioSelect.value,
             imageStyle: imageStyleSelect.value,
+            signStyle: signStyleSelect.value,
             openaiImageModel: imageModelByProvider.openai,
             geminiImageModel: imageModelByProvider.gemini,
             geminiModel: geminiModelInput.value.trim(),
@@ -385,6 +388,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         imageQualitySelect.value = prefs.imageQuality || imageQualitySelect.value;
         aspectRatioSelect.value = prefs.aspectRatio || aspectRatioSelect.value;
         imageStyleSelect.value = prefs.imageStyle || imageStyleSelect.value;
+        signStyleSelect.value = prefs.signStyle === 'flat' ? 'flat' : 'shopfront';
         imageModelByProvider = {
             openai: typeof prefs.openaiImageModel === 'string' ? prefs.openaiImageModel : '',
             gemini: typeof prefs.geminiImageModel === 'string' ? prefs.geminiImageModel : ''
@@ -617,13 +621,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Persona drives the video's camera and action; the rest change its framing
     // the same way they change the image, plus the video's own settings.
     const VIDEO_PROMPT_INPUTS = [
-        personaStyleSelect, sentimentSelect, aspectRatioSelect, imageStyleSelect, languageModeSelect,
+        personaStyleSelect, sentimentSelect, aspectRatioSelect, imageStyleSelect, signStyleSelect, languageModeSelect,
         videoTargetSelect, videoDurationSelect, videoAspectSelect, videoDialogueInput, flowCharacterInput
     ];
 
     [
         providerSelect, sentimentSelect, personaStyleSelect, languageModeSelect, lengthSelect,
-        imageCountInput, imageQualitySelect, aspectRatioSelect, imageStyleSelect,
+        imageCountInput, imageQualitySelect, aspectRatioSelect, imageStyleSelect, signStyleSelect,
         enableImagesToggle, thinkingLevelSelect, includeThoughtsInput,
         useWebGroundingInput, useImageGroundingInput, userVibeInput,
         openaiModelSelect, copilotModelSelect,
@@ -1524,12 +1528,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     // ---------- Prompt construction (shared) ----------
-    // The review prompt is the product, and it is an editing job: the visitor
-    // was there, the model was not. So the visitor's notes are the only source
-    // for what happened. The scraped facts say what and where the place is;
-    // other people's reviews only inform the visual brief.
-    // With no notes there is no visit to write up, so the model returns a
-    // draft with blanks for the visitor to fill in instead of making one up.
+    // The review prompt is the product. It has three sources, each with its own
+    // job: the visitor's notes say what this visitor did and felt, the scraped
+    // facts say what and where the place is, and the latest reviews say what
+    // other people found, good and bad. What others found is always credited to
+    // them, never retold as this visitor's own visit.
+    // With no notes there is no visit to tell, so the model writes a Local
+    // Guide's overview of the place from the other two sources.
     // The same call also returns a small visual brief that the image and
     // video prompts reuse, which keeps all three describing the same place.
     function languageRule(mode) {
@@ -1542,18 +1547,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         return 'If the address is in a non-English-speaking region, write the review and the spoken line in its dominant local language, in the everyday register locals use on Google Maps; otherwise use English.';
     }
 
-    // Shared by both kinds of draft: how it sounds, and what it says about where
-    // the place is.
+    // Shared by reviews and overviews: how it sounds, and what it says about
+    // where the place is.
     const REVIEW_VOICE_RULES = [
         'Voice',
-        '- Write the way this person would type it on their phone after going: everyday spoken words, uneven sentence lengths, straight to the point.',
-        '- Say each thing once and stop. No general remarks about why places like this are useful, no advice the notes do not give, no summing-up line.',
+        '- Sound like a person typing on their phone: everyday spoken words, uneven sentence lengths, straight to the point.',
+        '- Say each thing once and stop. No general remarks about why places like this are useful, and no summing-up line.',
         '- In Bangla use everyday cholito speech, with the English words people really use (service, quality, staff). Not literary, newspaper or advertising Bangla. Avoid stock phrases such as "মনে রাখার মতো", "সুবিধা হলো", "এক কথায়", "নিঃসন্দেহে".',
         '- In any language skip marketing filler: "hidden gem", "nestled", "must-visit", "exceeded expectations", "top-notch", "highly recommend", "overall", "in conclusion".',
         '- No em dashes, hashtags, headings or lists. No emojis unless the notes have them.',
         '',
         'Place and location',
         '- The business type given is worked out from the shop\'s name, because Google Maps categories here are often wrong. Never describe the shop as the Maps category when the two differ.',
+        '- A serious accusation (short weight, cheating, unsafe goods) from a single reviewer is one person\'s complaint: say "একজন বলেছেন" / "one visitor says", or leave it out.',
         '- Do not write out the shop\'s full name; the review already sits on its page.',
         '- Mention the location at most once, only when it helps, using only the road, market or area names given. Never add a landmark, distance or district.',
         '- Never write a Plus Code, coordinates, a postcode or a link, and never explain how to search for, pin or save the place on the map.'
@@ -1563,24 +1569,30 @@ document.addEventListener('DOMContentLoaded', async () => {
         const { personaStyle, languageMode, polish, userVibe } = options;
         const focus = PERSONA_FOCUS[personaStyle] || PERSONA_FOCUS['Local Guide'];
         const job = userVibe ? [
-            'You help a customer turn their own rough notes into the Google Maps review they meant to write. They went there; you did not. You are their editor, not the author.',
+            'You write a Google Maps review for a customer who went to this place. You get their notes, the facts about the place, and what other visitors wrote. Weave the three into one review in the customer\'s voice.',
             '',
-            'What the review may say',
-            '- Every experience, opinion, purchase, price and detail comes from the VISITOR\'S NOTES. Nothing else tells you what happened; the background is only for the visual brief.',
-            '- Never turn a place fact, a typical product of this trade, or another person\'s review into something this visitor saw, bought or felt.',
-            '- Short notes make a short review. When the notes run out, stop, even if that is well under the length limit.',
-            '- Keep the visitor\'s own words, dialect and way of putting things where they work. Keep their complaints as well as their praise.',
-            `- When the notes cover several things, lead with what a ${personaStyle} cares about: ${focus}. Ignore any part of that the notes do not mention.`,
+            'What each source is for',
+            '- VISITOR\'S NOTES: the heart of the review and the only source for what this customer did, bought, paid, saw or felt. Use every point in them, in the first person, keeping the customer\'s own words and dialect where they work. Keep complaints as well as praise.',
+            '- PLACE: what it is, what it deals in, where it is, its listed features. State these as plain facts.',
+            '- OTHER VISITORS: fill out the picture with the main good and bad points from their reviews, always credited to them ("অনেকে বলে...", "others mention..."). Say where the customer\'s own experience matches theirs or differs.',
+            '- Never turn another person\'s review, or a usual product of this trade, into something this customer saw, bought or felt.',
+            '- When the other reviews are mostly bad, the review says so, even if this customer\'s own visit went well.',
+            '- Use all three to reach the length asked for. If they run out, stop; never invent to fill space.',
+            `- This customer is a ${personaStyle}. When choosing what to bring out, favour: ${focus}.`,
             ...(polish ? [`- ${polish.hint}`] : [])
         ] : [
-            'You help a customer who went to a shop but does not know what to write. They have not told you anything about their visit yet, so you write a review with blanks for them to fill in.',
+            `You write an overview of a place for Google Maps the way an experienced Local Guide would: what it is, what people can get there, what works and what does not. Nobody has told you about a visit, so you describe the place, not a visit.`,
             '',
-            'What the draft may say',
-            '- You know nothing about the visit. Every purchase, price, opinion, staff behaviour and result must be a blank in square brackets, never a statement.',
-            '- Each blank holds two to four short choices or a short question, in the review\'s language, suited to this type of business. Example for a building materials shop: "[রড / সিমেন্ট / বালি] কিনতে গিয়েছিলাম। দাম [কেমন ছিল]।"',
-            '- Let the business type and the background (what other visitors mention most, their reviews) decide which blanks to offer: if many people bring up price or delivery, ask about those. That is all they are for; never state their experience as this visitor\'s.',
-            '- Offer good and bad choices alike. One plain sentence may say what the shop deals in or which road or market it is on; every other sentence needs at least one blank.',
-            `- Ask about what a ${personaStyle} cares about: ${focus}.`
+            'What to cover, in whatever order reads best',
+            '- What kind of place it is, what it deals in, and which road or market it is on.',
+            '- Facilities and price level, when they are listed or visitors mention them.',
+            '- What visitors like and what they complain about, credited to them ("অনেকে বলে...", "visitors mention..."), in the same proportion as in their reviews. Do not soften bad reviews or balance them with praise nobody gave.',
+            '- Who it suits, or one practical tip, only when it follows from the above.',
+            '',
+            'Limits',
+            '- Use only the place facts and the visitors\' reviews. With no reviews, say nothing about quality, price or service, and keep it short.',
+            '- Never write as if you went, bought, ate or felt something there: no "গিয়েছিলাম", "কিনেছি", "আমার ভালো লেগেছে", "I went", "we ordered".',
+            `- Favour what a ${personaStyle} would want to know: ${focus}.`
         ];
         return [
             ...job,
@@ -1595,7 +1607,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // or an empty rating to the model invites it to write about the gap.
     function describePlace(placeInfo) {
         const business = businessOf(placeInfo);
-        const lines = ['PLACE (what and where it is; says nothing about the visit)', `Name: ${placeInfo.name}`];
+        const lines = ['PLACE', `Name: ${placeInfo.name}`];
         const add = (label, value) => { if (value) lines.push(`${label}: ${value}`); };
 
         add('Business type', businessLabel(business));
@@ -1603,6 +1615,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             add('Google Maps category (often wrong; do not rely on it)', business.category);
         }
         add('Area', signLocationOf(placeInfo));
+        add('Usual goods for this type (not confirmed for this place)', signItemsOf(placeInfo));
+        add('Price level', placeInfo.priceLevel);
+        if (Array.isArray(placeInfo.amenities) && placeInfo.amenities.length) {
+            add('Listed features', placeInfo.amenities.slice(0, 8).join(', '));
+        }
 
         const background = [];
         const recentScore = recentReviewScore(placeInfo);
@@ -1610,17 +1627,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         addBackground('Google rating', placeInfo.ratingValue
             ? `${placeInfo.ratingValue}${placeInfo.reviewCount ? ` from ${placeInfo.reviewCount} reviews` : ''}` : '');
         addBackground('Average of the reviews below', recentScore ? `${recentScore.average} from ${recentScore.count}` : '');
-        addBackground('Price level', placeInfo.priceLevel);
-        if (Array.isArray(placeInfo.amenities) && placeInfo.amenities.length) {
-            addBackground('Listed features', placeInfo.amenities.slice(0, 8).join(', '));
-        }
         if (Array.isArray(placeInfo.topics) && placeInfo.topics.length) {
             addBackground('What visitors mention most (mentions)', placeInfo.topics.slice(0, 10).join(', '));
         }
         const recent = Array.isArray(placeInfo.reviews) ? placeInfo.reviews : [];
         recent.slice(0, 12).forEach(r => background.push(`- ${PlaceFacts.stripPlusCodes(r.replace(/\s+/g, ' ').slice(0, 350))}`));
         if (background.length) {
-            lines.push('', 'BACKGROUND (other people\'s visits, never this visitor\'s)', ...background);
+            lines.push('', 'OTHER VISITORS (newest review first; their visits, not this customer\'s)', ...background);
         }
         return lines.join('\n');
     }
@@ -1656,20 +1669,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         const sections = [describePlace(placeInfo)];
 
         if (userVibe) {
-            sections.push(`VISITOR'S NOTES (the only source for what happened)\n${userVibe}`);
+            sections.push(`VISITOR'S NOTES (what this customer did and thought)\n${userVibe}`);
         }
 
-        const what = userVibe ? 'review' : 'fill-in draft';
+        const what = userVibe ? 'review' : 'Local Guide overview';
         const task = [
             'TASK',
             `Write ${count === 1 ? `one ${what}` : `${count} ${what}s`}${userVibe ? ` of type "${sentiment}": ${guide.brief}` : ''}.`,
-            `Length: ${LENGTH_GUIDE[reviewLength] || LENGTH_GUIDE.medium}. This is a limit, not a target.`,
+            `Length: ${LENGTH_GUIDE[reviewLength] || LENGTH_GUIDE.medium}.`,
             userVibe
                 ? `Star rating: ${guide.stars}. Give the whole number the notes support; if the notes and the review type disagree, follow the notes.`
-                : 'Star rating: 0. The visitor picks the stars.'
+                : 'Star rating: 0. An overview has no stars of its own.'
         ];
         if (count > 1) {
-            task.push(`Each ${what} must open differently and put things in a different order. They all tell the same visit, so none may add a detail the others would contradict.`);
+            task.push(`Each ${what} must open differently and put things in a different order. They describe the same place, so none may contradict another.`);
         }
         if (Array.isArray(avoidPhrases) && avoidPhrases.length) {
             task.push(`Reviews this visitor wrote recently. Do not reuse their openings, phrasing or structure:\n${avoidPhrases.map(t => `- ${t.slice(0, 160)}`).join('\n')}`);
@@ -1678,12 +1691,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         if (Array.isArray(placeInfo.reviews) && placeInfo.reviews.length) {
             sections.push([
-                'REVIEW ANALYSIS (do this first; about the other visitors, not this one)',
+                `REVIEW ANALYSIS (do this first, then write the ${what} from it)`,
                 '- insights.summary: one or two sentences, in the review\'s language, on what other visitors report. Third person ("visitors say..."). Weigh recent reviews more than old ones, and say so plainly when the reviews are mostly bad or disagree.',
                 '- insights.good / insights.bad: up to four short points each that the reviews really make, most repeated first. Leave a list empty rather than fill it.',
-                userVibe
-                    ? '- The analysis is shown separately. Do not carry any of it into the review.'
-                    : '- Build the draft\'s blanks from these points. Every point in insights.bad needs a blank asking how that went for this visitor.'
+                `- The ${what} must agree with this analysis: bring in the strongest good and bad points that fit its length.`
             ].join('\n'));
         }
 
@@ -2473,20 +2484,28 @@ document.addEventListener('DOMContentLoaded', async () => {
         const aspect = videoAspect(options.videoAspect === 'auto' ? '16:9' : options.videoAspect, '', true);
         const seconds = videoSeconds('promo', options.duration);
         const windows = beatWindows(seconds, 4);
+        // The move has to start from the picture the signboard style makes.
+        const shopfront = options.signStyle !== 'flat';
         const text = [
             `Animated shop advert for ${videoVenuePhrase(info)}${locality ? ` in ${locality}` : ''}: one continuous ${seconds}-second move from the signboard to the goods and back.`,
             '',
             'Start frame: the supplied signboard image. Its lettering stays exactly as supplied - same spelling, same position, sharp and still in every frame.',
             `Goods: ${goods}. Blank, unbranded packaging, each item keeping its shape and count throughout.`,
-            `Set: a clean cream studio table under the sign, soft backdrop with accents of ${type.colour}.`,
+            shopfront
+                ? 'Set: the shopfront in the supplied image, its walls, shutter and pavement unchanged throughout.'
+                : `Set: a clean cream studio table under the sign, soft backdrop with accents of ${type.colour}.`,
             'Camera: locked and smooth on a motion-control arm, 35mm, everything in focus, no handheld shake.',
             'Timeline:',
-            `${windows[0]}: the signboard fills the frame and holds long enough to read.`,
-            `${windows[1]}: the camera eases down from the sign to the table as the painted goods become real ones, one after another.`,
-            `${windows[2]}: a slow glide along the row, light passing over each surface: ${goods}.`,
+            `${windows[0]}: ${shopfront ? 'a gentle push in on the signboard' : 'the signboard fills the frame'}, held long enough to read.`,
+            shopfront
+                ? `${windows[1]}: the camera eases down from the sign to the open shopfront and the goods stacked at the entrance.`
+                : `${windows[1]}: the camera eases down from the sign to the table as the painted goods become real ones, one after another.`,
+            `${windows[2]}: a slow glide along the ${shopfront ? 'stock' : 'row'}, light passing over each surface: ${goods}.`,
             `${windows[3]}: the camera eases back until the sign and the goods share the frame, then holds still for the last second.`,
-            'Lighting: bright, even studio light with soft shadows and true colours.',
-            'Audio: light local percussion with one soft sound as each item lands. No speech.',
+            shopfront
+                ? 'Lighting: the soft daylight of the supplied image, true colours.'
+                : 'Lighting: bright, even studio light with soft shadows and true colours.',
+            `Audio: light local percussion${shopfront ? ' over quiet street sound' : ' with one soft sound as each item lands'}. No speech.`,
             '',
             `Format: ${aspect.ratio}, ${seconds} seconds, one continuous take with no cuts. ${aspect.framing}`,
             'Avoid: people, hands, changed or extra lettering, prices, phone numbers, brand logos, watermark, subtitles, warped objects, sudden cuts.'
@@ -2516,6 +2535,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         return {
             sentiment: sentimentSelect.value,
             imageStyle: imageStyleSelect.value,
+            signStyle: signStyleSelect.value,
             aspectRatio: aspectRatioSelect.value,
             languageMode: languageModeSelect.value,
             target: videoTargetSelect.value,
@@ -3148,10 +3168,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         ].filter(Boolean).join('\n');
     }
 
-    function countBlanks(text) {
-        return (String(text || '').match(/\[[^\[\]\n]+\]/g) || []).length;
-    }
-
     function selectVariant(index) {
         if (!currentVariants[index]) return;
         activeVariantIndex = index;
@@ -3168,9 +3184,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         const words = variant.review.trim().split(/\s+/).filter(Boolean).length;
-        const blanks = countBlanks(variant.review);
-        reviewMeta.textContent = `${words} word${words === 1 ? '' : 's'} · ${variant.review.length} characters`
-            + (blanks ? ` · ${blanks} blanks for you to fill in` : '');
+        reviewMeta.textContent = `${words} word${words === 1 ? '' : 's'} · ${variant.review.length} characters`;
 
         Array.from(variantTabs.children).forEach((tab, i) => {
             tab.classList.toggle('active', i === index);
@@ -3291,8 +3305,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     // slot is self-contained and can be re-run on its own.
     async function runImageSlot(slot, index, ctx, promptText) {
         const { provider, geminiKey, openaiKey, baseUrl, options, placeSlug, place } = ctx;
-        // The first image is always the signboard design, however many are asked
-        // for; the review's own pictures follow it.
+        // The first image is always the signboard, however many are asked for;
+        // the review's own pictures follow it.
         const sign = index === 0;
 
         slot.buttons.innerHTML = '';
@@ -3311,22 +3325,28 @@ document.addEventListener('DOMContentLoaded', async () => {
         };
 
         try {
-            const prompt = sign
-                ? Signboard.artworkPrompt(businessOf(place).type, signItemsOf(place))
-                : composeImagePrompt(promptText, slotOptions, index - 1);
-            const raw = provider === 'openai'
-                ? await generateImageViaOpenAI(openaiKey, baseUrl, prompt, slotOptions)
-                : await generateImageViaGemini(geminiKey, prompt, slotOptions);
+            const render = prompt => (provider === 'openai'
+                ? generateImageViaOpenAI(openaiKey, baseUrl, prompt, slotOptions)
+                : generateImageViaGemini(geminiKey, prompt, slotOptions));
             if (sign) {
-                const blob = await Signboard.compose(raw, {
+                const { type } = businessOf(place);
+                const goods = signItemsOf(place);
+                const shopfront = slotOptions.signStyle !== 'flat';
+                const [artwork, scene] = await Promise.all([
+                    render(Signboard.artworkPrompt(goods)),
+                    shopfront ? render(Signboard.shopfrontPrompt(type, goods)) : null
+                ]);
+                const blob = await Signboard.compose({
+                    artwork, scene,
                     name: place.name,
                     location: signLocationOf(place),
-                    colour: businessOf(place).type.colour
+                    colour: type.colour
                 });
                 attachImageActions(slot, blob, `Signboard_${placeSlug}.png`, slotOptions);
-                slot.status.textContent = 'Signboard design, for printing or adverts. For Google Maps, take a photo of the real sign.';
+                slot.status.textContent = shopfront ? 'Shopfront with its signboard, marked as an AI demo.' : 'Flat signboard design, ready to print.';
                 return;
             }
+            const raw = await render(composeImagePrompt(promptText, slotOptions, index - 1));
             const { blob, stripped } = slotOptions.stripMetadata
                 ? await stripImageMetadata(raw)
                 : { blob: raw, stripped: false };
@@ -3390,7 +3410,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             personaStyle: personaStyleSelect.value,
             languageMode: languageModeSelect.value,
             reviewLength: lengthSelect.value,
-            // Too little to go on counts as no notes, and gets the fill-in draft.
+            // Too little to go on counts as no notes, and gets the overview.
             userVibe: PlaceFacts.hasVisitNotes(userVibeInput.value) ? PlaceFacts.visitNotes(userVibeInput.value) : '',
             polish: polishLevelForValue(polishLevelInput.value),
             variantCount: variantCountSelect.value,
@@ -3400,6 +3420,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             textModel: geminiModelInput.value.trim(),
             enableImages,
             imageStyle: imageStyleSelect.value,
+            signStyle: signStyleSelect.value,
             aspectRatio: aspectRatioSelect.value,
             imageQuality: imageQualitySelect.value,
             imageModel: getSelectedImageModel(provider),
@@ -3481,9 +3502,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
 
             if (!options.userVibe) {
-                // A draft without blanks would be a visit the model made up.
-                result.variants = result.variants.filter(v => countBlanks(v.review) >= 2).map(v => ({ ...v, rating: null }));
-                if (!result.variants.length) throw new Error('the model did not leave blanks to fill in. Try again, or add a few notes from your visit.');
+                // Nobody described a visit, so a text that claims one is made up.
+                result.variants = result.variants.filter(v => !PlaceFacts.claimsVisit(v.review)).map(v => ({ ...v, rating: null }));
+                if (!result.variants.length) throw new Error('the model wrote about a visit nobody described. Try again, or add a few notes from your visit.');
             }
 
             currentVariants = result.variants;
@@ -3567,6 +3588,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             // and refresh references in case the file picker changed.
             Object.assign(lastImageContext.options, {
                 imageStyle: imageStyleSelect.value,
+                signStyle: signStyleSelect.value,
                 aspectRatio: aspectRatioSelect.value,
                 imageQuality: imageQualitySelect.value,
                 imageModel: getSelectedImageModel(lastImageContext.provider),
@@ -3587,11 +3609,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     autoPasteBtn.addEventListener('click', async () => {
         const reviewText = reviewOutput.value;
         if (!reviewText) return;
-        if (countBlanks(reviewText)) {
-            showError('Fill in the [blanks] with what really happened before pasting.');
-            reviewOutput.focus();
-            return;
-        }
 
         const tab = await getPanelTab();
         if (!tab || !self.MapsUrl.isMapsUrl(tab.url)) {
