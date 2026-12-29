@@ -25,7 +25,7 @@
             goods
                 ? `Draw these goods as separate, recognisable illustrations in that row: ${goods}.`
                 : 'Draw a single decorative border of interlocking leaves and geometric shapes.',
-            'Hand-painted commercial style, strong silhouettes, natural colour, simple shading and crisp edges that read at small scale.',
+            'Use bold, finely edged product icons with distinct silhouettes, natural colour and simple shading. Show each item from its most recognisable angle. Omit fine textures that would disappear at small scale.',
             'Keep every object whole, at similar visual weight, with a little space between objects. Use almost the full width. Leave broad empty margins above and below.',
             `Uniform matte cream background (${PANEL}), including the corners. No gradients, frames or cast shadows.`,
             'Illustrations only. No building, street, people, hands, lettering, numbers, logos or watermark. Leave all packaging unlettered.'
@@ -46,19 +46,26 @@
         auto: 'An open workshop bay with tools hung against a wall and a clear approach.'
     };
 
+    function mallEntrance(goods) {
+        return [
+            'A broad shopping mall entrance opening into a central arcade. Show multiple distinct glass-fronted tenant shops on both sides, overhead lighting, tiled flooring and clear sightlines down the shared walkway.',
+            goods && `Show real examples of ${goods} in the tenants’ window displays at realistic scale. Keep the shared entrance clear.`
+        ].filter(Boolean).join(' ');
+    }
+
     function shopfrontPrompt(type, items, location = '') {
         const goods = lettering(items);
         const area = lettering(location);
-        const entrance = ENTRANCES[type.key] || (goods
+        const entrance = type.key === 'mall' ? mallEntrance(goods) : ENTRANCES[type.key] || (goods
             ? `An open entrance with real stock just inside: ${goods}. Arrange it in practical groups at true scale, leaving room to walk through.`
             : 'A clear entrance with a glimpse of the interior appropriate to this venue.');
         return [
             `Street-level photograph of the frontage. Venue: ${type.label.toLowerCase()}${area ? ` in ${area}` : ''}. Use local building materials without inventing landmarks.`,
             'If reference photos are supplied, match the actual frontage, finishes and proportions. Keep only the architectural details, omit faces and lettering.',
-            'A single level, head-on 3:2 view from across the street. Vertical posts upright, horizontal lintel, no wide-angle distortion. Centre the full frontage with narrow slivers of its surroundings on both sides.',
+            'A level, head-on 3:2 view from across the street. Vertical posts upright, horizontal lintel, no wide-angle distortion. Centre the full frontage with narrow slivers of its surroundings on both sides.',
             'Keep the upper 40% a continuous blank, flat fascia, free of wires, awnings or objects. The entrance begins just below it and fills the lower 60% down to a narrow strip of pavement.',
             entrance,
-            'Soft daylight from upper left, light wear on edges, realistic shadows inside. Ordinary phone-camera exposure without HDR or stylised contrast.',
+            'Soft daylight from upper left, light wear on edges, realistic shadows inside. Keep the facade and nearby displays sharp with fine edge detail and realistic glass reflections. Preserve detail in shadow without HDR halos or oversharpening.',
             'No people, legible text, logos, existing signs or watermarks.'
         ].join(' ');
     }
@@ -160,7 +167,7 @@
         const area = goodsArea(artwork);
         ctx.fillStyle = area.ground;
         ctx.fillRect(box.x, box.y, box.width, box.height);
-        const pad = middle * 0.08;
+        const pad = middle * 0.05;
         const scale = Math.min((box.width - pad * 2) / area.width, (middle - pad * 2) / area.height);
         const w = area.width * scale;
         const h = area.height * scale;
@@ -201,16 +208,17 @@
         ctx.drawImage(bitmap, (width - w) / 2, (height - h) * 0.4, w, h);
     }
 
-    function drawMountedSign(ctx, goods, text) {
+    function drawMountedSign(ctx, goods, text, scale) {
         // Match the fascia requested in shopfrontPrompt. Show a rim of the
         // mounting surface on all sides and leave most of the shop visible.
         const box = { x: 96, y: 54, width: WIDTH - 192, height: 338 };
         const frame = 8;
         ctx.save();
         ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
-        ctx.shadowBlur = 16;
-        ctx.shadowOffsetX = 4;
-        ctx.shadowOffsetY = 11;
+        // Canvas shadows are in device pixels, independent of the transform.
+        ctx.shadowBlur = 16 * scale;
+        ctx.shadowOffsetX = 4 * scale;
+        ctx.shadowOffsetY = 11 * scale;
         ctx.fillStyle = '#393b39';
         ctx.fillRect(box.x - frame, box.y - frame, box.width + frame * 2, box.height + frame * 2);
         ctx.restore();
@@ -237,36 +245,27 @@
         }
     }
 
-    // The shop in the picture is invented, so the picture says so itself.
-    function drawDemoMark(ctx) {
-        const text = 'AI demo';
-        ctx.font = `600 26px ${FONT}`;
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'middle';
-        const width = ctx.measureText(text).width + 28;
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-        ctx.fillRect(WIDTH - width - 16, HEIGHT - 60, width, 44);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText(text, WIDTH - 30, HEIGHT - 37);
-    }
-
     // With a scene the sign hangs on the shopfront; without one it is the image.
-    async function compose({ artwork, scene, name, location, colour }) {
+    async function compose({ artwork, scene, name, location, colour, imageQuality }) {
         const [goods, shop] = await Promise.all([
             createImageBitmap(artwork),
             scene ? createImageBitmap(scene) : null
         ]);
         const canvas = document.createElement('canvas');
-        canvas.width = WIDTH;
-        canvas.height = HEIGHT;
+        // Draw text and artwork at export resolution, not onto a small canvas
+        // that would then be enlarged. Keep the original 3:2 layout units.
+        const scale = imageQuality === '4K' ? 2.5 : imageQuality === '2K' ? 1.5 : 1;
+        canvas.width = WIDTH * scale;
+        canvas.height = HEIGHT * scale;
         const ctx = canvas.getContext('2d');
+        ctx.scale(scale, scale);
+        ctx.imageSmoothingQuality = 'high';
         const text = { name: lettering(name), location: lettering(location), colour };
 
         if (shop) {
             drawCover(ctx, shop, WIDTH, HEIGHT);
             shop.close();
-            drawMountedSign(ctx, goods, text);
-            drawDemoMark(ctx);
+            drawMountedSign(ctx, goods, text, scale);
         } else {
             drawSign(ctx, goods, { x: 0, y: 0, width: WIDTH, height: HEIGHT }, text);
         }
