@@ -26,11 +26,13 @@ The model is asked to keep visitor feedback in **What Other Visitors Say**. With
 
 ## Photos and video
 
-**Image Generation Settings** controls one to four outputs. Parks, landmarks, places of worship, educational institutions and transit locations start with a location photo and use a scenic video in the first video mode. For shops, the first image is a storefront mockup with a mounted sign by default. It takes **two image requests**, one for the product artwork and one for the facade. The extension draws the name, optional area and AI demo label locally. **Flat design** takes one request. Check the area and illustrated goods before rendering. Leave an unknown area blank.
+**Image Generation Settings** controls one to four outputs. Parks, landmarks, places of worship, educational institutions and transit locations start with a location photo and use a scenic video in the first video mode. For shops, the first image is a storefront mockup with a mounted sign by default. It takes **two image requests**, one for the product artwork and one for the facade. The extension draws the name and optional area locally. Storefront exports have no corner label. The panel identifies the image as generated. **Flat design** takes one request. Check the area and illustrated goods before rendering. Leave an unknown area blank.
 
-![AI storefront demo with a Bengali area line and illustrated building materials](docs/shopfront-demo.webp)
+![Jess Tower computer mall concept](docs/jess-tower.png)
 
-This example uses the built-in ImageGen tool with the two [signboard prompts](signboard.js) for the hardware preset and the example area “Maheshpur - Bhairaba Rd, Maheshpur” at 3:2. The panel's canvas compositor places the example name and manually entered Bangla area over the generated facade. It is an illustration. It does not verify the shop's actual appearance or location.
+This concept was edited with ImageGen using the supplied Jess Tower storefront and corridor as references. It illustrates the design goal and does not verify the actual storefront. Select **Shopping mall** for an arcade with multiple shops. Jess Tower in Jashore defaults to computers and accessories. Other malls can pick up the same focus from topics or repeated comments. Edit **Goods Shown** to override the illustrations.
+
+The 3:2 signboard canvas exports at 2304×1536 for 2K and 3840×2560 for 4K. The underlying facade detail depends on the image provider. The extension tries a higher resolution facade with GPT Image 2 and supports compatible endpoints that accept only the standard size.
 
 With **Vary the shot** enabled, the remaining slots use a wide layout, a close detail and a different medium view. Uploaded references and optional Maps references guide the facade and photos. The printed product strip has its own prompt. OpenAI-compatible providers that reject image edits fall back to text-only rendering. **Re-render Images** uses the editable scene setting without rewriting your review.
 
