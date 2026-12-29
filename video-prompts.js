@@ -40,6 +40,11 @@
     // One reachable detail per location. Artwork cues like an illustrated fuel
     // drop or a medical cross on a sign are not physical props in the scene.
     const DETAILS = {
+        park: 'light filtering through the greenery along the park grounds',
+        attraction: 'the main point of interest seen from the public approach',
+        worship: 'the exterior of the building from a respectful distance',
+        education: 'the grounds from outside the public entrance',
+        transit: 'the passenger route from a safe pedestrian position',
         sanitary: 'a chrome tap reflected in the glaze of a washbasin',
         hardware: 'stacked cement bags with ribbed steel rods alongside',
         electrical: 'a coil of insulated wire beside a row of switches',
@@ -87,9 +92,14 @@
             || facts.conflictsWithTrade(info, [visual.signature, visual.setting, imagePrompt].join(' '))
             : original.conflict || type !== original.type;
         const signature = conflict ? '' : clean(visual.signature);
-        const detail = clean(info.signItems).split(/[,،]/)[0].trim() || signature || DETAILS[type.key] || DETAILS.general;
+        const publicPlace = facts.isPublicPlace(info);
+        const goods = publicPlace ? '' : clean(info.signItems).split(/[,،]/)[0].trim();
+        const detail = goods || signature || DETAILS[type.key] || DETAILS.general;
         const backdrop = !conflict && (clean(visual.setting).replace(/[.]+$/, '') || imageSetting(imagePrompt));
         const sound = {
+            park: 'leaves moving gently and soft footsteps',
+            transit: 'muted transport sounds in the distance',
+            worship: 'quiet outdoor ambience',
             fuel: 'a distant idling engine and a light breeze',
             hardware: 'a faint metallic clink over distant street noise',
             restaurant: 'soft cutlery sounds and distant room tone',
@@ -97,16 +107,16 @@
             clinic: 'soft footsteps and low room tone'
         };
         return {
-            type, location, detail,
+            type, location, detail, publicPlace,
             description: backdrop ? location + '. ' + backdrop : location,
             audio: sound[type.key] || 'quiet location ambience with soft footsteps'
         };
     }
 
-    function videoAspect(options) {
+    function videoAspect(options, locationFilm = false) {
         const { videoAspect, aspectRatio, target } = options;
         if (videoAspect === '16:9' || videoAspect === '9:16') return videoAspect;
-        if (target === 'promo') return '16:9'; // The signboard image is landscape.
+        if (target === 'promo' && !locationFilm) return '16:9'; // The signboard image is landscape.
         const [width, height] = String(aspectRatio || '1:1').split(':').map(Number);
         const ratio = width > 0 && height > 0 ? width / height : 1;
         return ratio >= 1.3 ? '16:9' : ratio <= 0.8 || target === 'flow' ? '9:16' : '1:1';
@@ -121,7 +131,8 @@
             case 'Traveler':
                 return {
                     camera: '24mm, shoulder height, a level pan of just a few degrees',
-                    start: actor + ' pauses near the visitor entrance, the place framed over one shoulder',
+                    start: actor + (venue.publicPlace ? ' pauses on the public approach, the view framed over one shoulder'
+                        : ' pauses near the visitor entrance, the place framed over one shoulder'),
                     move: 'pan with the turn of the head to reveal ' + detail
                 };
             case 'Family Visitor':
@@ -133,7 +144,8 @@
             case 'Business Visitor':
                 return {
                     camera: '40mm, steady medium view with a short push forward',
-                    start: actor + ' pauses at the visitor side of the service area with a closed notebook',
+                    start: actor + (venue.publicPlace ? ' pauses at the edge of the walking route to look across the scene'
+                        : ' pauses at the visitor side of the service area with a closed notebook'),
                     move: 'ease forward as the visitor studies ' + detail
                 };
             case 'Food Critic': {
@@ -173,7 +185,8 @@
                 identity,
                 'Frame ' + ratio + '. ' + framing,
                 'Lighting: ' + (GRADES[options.imageStyle] || GRADES.photorealistic) + '.',
-                'Preserve any reference layout and existing signage. Keep bystanders indistinct.'
+                venue.publicPlace ? 'Stay on public ground. Preserve the reference landscape and architecture. Keep bystanders indistinct.'
+                    : 'Preserve any reference layout and existing signage. Keep bystanders indistinct.'
             ].join(' ')
         };
     }
@@ -199,8 +212,11 @@
 
     function composeVideoPrompt(persona, placeInfo, imagePrompt, visual, options) {
         const info = placeInfo || {};
-        if (options.target === 'promo') return composePromoVideo(info, options);
         const brief = visual || {};
+        if (options.target === 'promo') {
+            return facts.isPublicPlace(info) ? composeLocationFilm(setting(info, brief, imagePrompt), options)
+                : composePromoVideo(info, options);
+        }
         const { venue, flow, actor, shot, ratio, opening } = visitorScene(persona, info, imagePrompt, brief, options);
         const seconds = Number(videoDurationFor(options.target, options.duration));
         const line = brief.businessKey && brief.businessKey !== venue.type.key ? '' : clean(brief.spokenLine);
@@ -220,6 +236,23 @@
             'Audio: ' + venue.audio + (speak ? ', low under the voice.' : ', no dialogue.'),
             'Maintain the same light direction, object positions, scale and wardrobe as the opening frame.',
             'Avoid: cuts, whip pans, invented lettering, overlays, subtitles, duplicated objects, warped hands, changing faces.'
+        ].join('\n');
+        return { text, ratio, seconds };
+    }
+
+    function composeLocationFilm(venue, options) {
+        const seconds = Number(videoDurationFor('promo', options.duration));
+        const ratio = videoAspect(options, true);
+        const text = [
+            'One continuous ' + seconds + '-second location film, ' + ratio + '. ' + venue.description + '.',
+            'Camera: natural 28mm eye-level view from a public walking route. Keep the horizon level.',
+            'Lighting: ' + (GRADES[options.imageStyle] || GRADES.photorealistic) + '.',
+            timeline(seconds, 'hold a wide view with depth from foreground to background',
+                'pan slowly a few degrees towards ' + venue.detail,
+                'let the camera settle on that detail in its surroundings'),
+            'Audio: ' + venue.audio + ', no dialogue.',
+            'Preserve the reference layout, scale and light throughout. Keep distant visitors indistinct.',
+            'Avoid: invented landmarks, cuts, sudden zooms, captions, logos, warped geometry.'
         ].join('\n');
         return { text, ratio, seconds };
     }

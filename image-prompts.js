@@ -1,5 +1,5 @@
-// The first slot is composed separately by Signboard. Each remaining image
-// gets one framing instruction and one subject, never a previous shot.
+// Shops reserve the first slot for a sign. Public places use all four
+// slots for photographs, each with its own subject and perspective.
 (function (root) {
     const P = root.PlaceFacts;
     const LIGHT = {
@@ -13,7 +13,18 @@
         'Close detail at 55 mm, slightly above the subject. Resolve surface texture and keep its edges intact',
         'Medium 35 mm, off-centre side view at working height. Show a different part of the space in use'
     ];
+    const PUBLIC_FRAMES = [
+        'Wide 26 mm establishing view at eye level. Lead from the foreground into the wider setting',
+        'Close 55 mm study of a small detail in context, with enough background to locate it',
+        'Medium 35 mm side view from a public walking route. Show scale and depth across the scene',
+        'Reverse view at 28 mm, looking back towards the approach. Frame the far view with a near edge'
+    ];
     const SUBJECTS = {
+        park: ['an inviting stretch of park grounds from the approach', 'light and shadow in the greenery', 'the edge of the open space from walking height', 'layers of foliage beside the way back'],
+        attraction: ['the site and its surroundings', 'texture on an existing feature', 'a side view of the main point of interest', 'the outward view from the public approach'],
+        worship: ['a respectful exterior view from public space', 'a detail of the exterior finish', 'the building in its immediate surroundings', 'the public approach seen from outside the entrance'],
+        education: ['the grounds from a public vantage point', 'a building material in daylight', 'the exterior in relation to the approach', 'the street facing away from the grounds'],
+        transit: ['the passenger approach from a safe public position', 'texture of the walking surface', 'the pedestrian route in context', 'a view back towards the exit from a safe distance'],
         hardware: ['clear loading path beside stacked building materials', 'ribbed ends of a tied bundle of steel rods', 'cement sacks stacked beside the stock counter'],
         grocery: ['aisle between bulk bins and stocked shelves', 'rice grains spilling into a measuring scoop', 'weighing scale beside bowls of lentils'],
         electronics: ['appliance showroom and display bays', 'a control dial and the finish around it', 'televisions seen obliquely along the display wall'],
@@ -32,10 +43,11 @@
     function composeImagePrompt(promptText, options, index, info) {
         const business = P.businessOf(info);
         const type = business.type.key;
-        const slot = options.varyImages ? index : 0;
+        const publicPlace = P.isPublicPlace(info);
+        const slot = publicPlace || options.varyImages ? index : 0;
         const shots = (options.shots || []).map(clean);
         const suggested = shots[slot];
-        const custom = clean(info?.signItems);
+        const custom = publicPlace ? '' : clean(info?.signItems);
         const context = clean(promptText);
         const subjects = SUBJECTS[type] || SUBJECTS.general;
         const fallback = slot === 1 && !SUBJECTS[type] ? clean(business.type.items.split(',')[0]) || subjects[slot] : subjects[slot];
@@ -43,14 +55,16 @@
         const subject = distinct && !P.conflictsWithTrade(info, suggested) && !custom ? suggested
             : custom ? custom.split(/[,،]/).map(t => t.trim()).filter(Boolean)[slot] || custom : fallback;
         return [
-            FRAMES[slot] + '.',
+            (publicPlace ? PUBLIC_FRAMES : FRAMES)[slot] + '.',
             `Subject: ${subject}.`,
             `Venue: ${[P.businessLabel(business), P.signLocationOf(info)].map(clean).filter(Boolean).join(', ')}.`,
-            (options.useWebGrounding || options.useImageGrounding) && clean(info?.name)
+            publicPlace && clean(info?.name) && `Location reference: ${clean(info.name)}. Preserve the actual surroundings. Do not invent landmarks or print the name.`,
+            !publicPlace && (options.useWebGrounding || options.useImageGrounding) && clean(info?.name)
                 && `Search reference only: ${clean(info.name)}. Keep the venue type above. Do not print the name.`,
             context && !P.conflictsWithTrade(info, context) && `Setting only: ${context}.`,
             (LIGHT[options.imageStyle] || LIGHT.photorealistic) + '.',
-            'One unposed photograph. Keep reference materials and proportions consistent. No collage, staged product lineup, identifiable people, added signage, legible text or watermark.'
+            publicPlace ? 'One candid location photograph from a public vantage point. No identifiable people, added lettering, collage or watermark.'
+                : 'One unposed photograph. Keep reference materials and proportions consistent. No collage, staged product lineup, identifiable people, added signage, legible text or watermark.'
         ].filter(Boolean).join(' ');
     }
 

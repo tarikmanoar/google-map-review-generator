@@ -107,3 +107,30 @@ test('a fresh brief for a corrected trade can be used until the next type change
     assert.match(edited, /rice/);
     assert.doesNotMatch(edited, /concrete|steel|রড/);
 });
+
+test('the park promo becomes a location film without requiring sign artwork', () => {
+    const park = { name: 'Binodia Family Park', category: 'Park', address: '8V46+Q4J, Jashore 7400' };
+    for (const [duration] of VIDEO_DURATION_CHOICES.promo) {
+        const { text, ratio } = composeVideoPrompt('Local Guide', park, '',
+            { setting: 'a shaded walkway', signature: 'a small lake' },
+            { target: 'promo', duration, aspectRatio: '9:16', signStyle: 'flat' });
+        assert.equal(ratio, '9:16');
+        assert.match(text, /Binodia Family Park.*Jashore.*shaded walkway/);
+        assert.match(text, /a small lake/);
+        assert.ok(text.includes('-' + duration + 's:'));
+        assert.doesNotMatch(text, /8V46|7400|signboard|shop|goods|advert|supplied|undefined/i);
+    }
+});
+
+test('all public place personas and character stills stay in the location', () => {
+    for (const persona of personas) {
+        for (const target of ['flow', 'generic']) {
+            const args = [persona, { name: 'বিনোদিয়া ফ্যামিলি পার্ক', signItems: 'cement bags' }, '', null, { target }];
+            const { text } = composeVideoPrompt(...args);
+            const still = composeCharacterStill(...args);
+            assert.match(text, /greenery/);
+            assert.match(still, /greenery/);
+            assert.doesNotMatch(text + still, /service area|counter|cement|signboard|dish|meal|undefined/i);
+        }
+    }
+});
