@@ -106,6 +106,16 @@
             match: /\b(guest ?house|resort|residential|lodge)\b|আবাসিক|রিসোর্ট|গেস্ট হাউজ/i }
     ];
 
+    const PUBLIC_TYPES = [
+        { key: 'park', label: 'Park', match: /\b(?:parks?|botanical gardens?|playground)\b|পার্ক|উদ্যান|খেলার মাঠ/i },
+        { key: 'attraction', label: 'Attraction or landmark', match: /\b(?:tourist attraction|museum|zoo|monument|memorial|fort|landmark|historical place|beach|waterfall|viewpoint)\b|জাদুঘর|চিড়িয়াখানা|স্মৃতিসৌধ|সমুদ্র সৈকত|পর্যটন কেন্দ্র/i },
+        { key: 'worship', label: 'Place of worship', match: /\b(?:mosque|temple|church|masjid|shrine)\b|মসজিদ|মন্দির|গির্জা/i },
+        { key: 'education', label: 'Educational institution', match: /\b(?:school|college|university|madrasa)\b|বিদ্যালয়|স্কুল|কলেজ|মাদ্রাসা/i },
+        { key: 'transit', label: 'Transport stop', match: /\b(?:bus (?:station|stand|stop|terminal)|railway station|train station|airport|ferry terminal)\b|বাসস্ট্যান্ড|রেলওয়ে স্টেশন|বিমানবন্দর/i }
+    ].map(type => ({ ...type, items: '', publicPlace: true }));
+    const PLACE_TYPES = BUSINESS_TYPES.concat(PUBLIC_TYPES);
+    const isPublicPlace = info => Boolean(businessOf(info).type.publicPlace);
+
     const GENERAL = { key: 'general', label: 'Shop', items: '', colour: '#37474f' };
 
     // Words that say little on their own. "Enterprise" outranks the Maps
@@ -119,15 +129,15 @@
 
     // Bangla letters such as য় can arrive as one code point or two.
     const norm = text => String(text || '').normalize('NFC').trim();
-    BUSINESS_TYPES.forEach(t => { t.match = new RegExp(t.match.source.normalize('NFC'), t.match.flags); });
+    PLACE_TYPES.forEach(t => { t.match = new RegExp(t.match.source.normalize('NFC'), t.match.flags); });
 
     function businessType(key) {
-        return BUSINESS_TYPES.find(t => t.key === key) || (key === GENERAL.key ? GENERAL : null);
+        return PLACE_TYPES.find(t => t.key === key) || (key === GENERAL.key ? GENERAL : null);
     }
 
     function matchType(text) {
         const value = norm(text);
-        return value ? BUSINESS_TYPES.find(t => t.match.test(value)) || null : null;
+        return value ? PLACE_TYPES.find(t => t.match.test(value)) || null : null;
     }
 
     // The name is the source of truth; the Maps category is only a fallback.
@@ -139,11 +149,15 @@
         const category = info.category && info.category !== 'Not specified' ? norm(info.category) : '';
         const fromCategory = matchType(category);
         const strong = matchType(name);
+        // A landmark in a shop name is not necessarily the destination.
+        const namedPublicPlace = strong?.publicPlace && /(?:park|উদ্যান|পার্ক|museum|fort|mosque|school|college|university|station|airport)$/i.test(name);
         const weak = WEAK_NAMES.find(w => w.match.test(name));
 
         let type = GENERAL;
         let source = 'unknown';
-        if (strong) { type = strong; source = 'name'; }
+        if (strong?.publicPlace && !namedPublicPlace && fromCategory && !fromCategory.publicPlace) {
+            type = fromCategory; source = 'category';
+        } else if (strong) { type = strong; source = 'name'; }
         else if (ENTERPRISE.test(name)) { type = businessType('hardware'); source = 'enterprise'; }
         else if (fromCategory) { type = fromCategory; source = 'category'; }
         else if (category) { source = 'category'; }
@@ -218,18 +232,15 @@
         return /[\p{L}\p{N}]/u.test(said);
     }
 
-    // First-person visit talk. An overview is written without any account of a
-    // visit, so finding this in one means the model made the visit up.
-    const VISIT_CLAIM_BN = new RegExp('(?<![\\p{L}\\p{M}])(?:আমি|আমরা|আমার|আমাদের|গেছি|গেছিলাম|গিয়েছি|গিয়েছিলাম|গেলাম|কিনেছি|কিনেছিলাম|কিনলাম|কিনছি|খেয়েছি|খেয়েছিলাম|খেলাম|নিয়েছি|নিয়েছিলাম|নিলাম|পেয়েছি|পেলাম|পাইছি|নিছি|খাইছি|কিনছিলাম|করেছি|করলাম|করছি|দেখেছি|দেখলাম|আবার যাব)(?![\\p{L}\\p{M}])'.normalize('NFC'), 'u');
-    const VISIT_CLAIM_EN = /\b(i|my|we|our)\b/i;
-
+    // A recommendation such as “আমি বলব” does not claim a visit.
     function claimsVisit(text) {
         const value = norm(text);
-        return VISIT_CLAIM_BN.test(value) || VISIT_CLAIM_EN.test(value);
+        return /\b(?:i|we)\s+(?:\w+\s+){0,2}(?:went|visited|ordered|ate|bought|paid|stayed|saw|spent|tried|took|came)\b|\b(?:my|our) visit\b/i.test(value)
+            || /(?:গেছি|গেছিলাম|গিয়েছি|গিয়েছিলাম|গেলাম|কিনেছি|কিনেছিলাম|কিনলাম|কিনছি|খেয়েছি|খেয়েছিলাম|খেলাম|নিয়েছি|নিয়েছিলাম|নিলাম|পেয়েছি|পেলাম|পাইছি|নিছি|খাইছি|কিনছিলাম|দেখেছি|দেখলাম|ঘুরেছি|ঘুরলাম|কাটিয়েছি|আবার যাব)/u.test(value);
     }
 
     root.PlaceFacts = {
-        BUSINESS_TYPES, GENERAL, NOTE_STARTERS,
+        BUSINESS_TYPES, PLACE_TYPES, isPublicPlace, GENERAL, NOTE_STARTERS,
         stripPlusCodes, hasPlusCode, dropPlusCodeSentences, areaOf,
         businessType, resolveBusiness, conflictsWithTrade, businessOf, businessLabel, signLocationOf, signItemsOf, visitNotes, hasVisitNotes, claimsVisit
     };

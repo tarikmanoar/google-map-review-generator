@@ -95,3 +95,21 @@ test('an entirely wrong answer returns only editable notes with no rating or dia
     assert.equal(result.visual.spokenLine, '');
     assert.deepEqual(finishDrafts(result, {}, shop), []);
 });
+
+test('Binodia Long uses the main length target and a personal voice without notes or a sample', () => {
+    const info = { name: 'Binodia Family Park', address: 'বিনোদিয়া ফ্যামিলি পার্ক Highway, Jashore 7400',
+        category: 'Park', ratingValue: 4.3, reviewCount: 1249, topics: ['picnic (23)'], reviews: ['শান্ত পরিবেশ', 'ছোট লেক'] };
+    const o = { ...options, sentiment: 'Positive', userVibe: '', writingSample: '', reviewLength: 'long', variantCount: 1 };
+    const prompt = system(o) + user(info, o, { includeImagePrompt: false });
+    assert.match(prompt, /90–150 words/);
+    assert.match(prompt, /5–7 complete/);
+    assert.match(prompt, /first person for judgement/);
+    assert.match(prompt, /"type":"Park"/);
+    assert.match(prompt, /"reviewCount":1249/);
+    assert.match(prompt, /picnic \(23\)/);
+    assert.doesNotMatch(prompt, /one factual line|short, useful|overview|No first person|shop|inventory|Voice sample only/i);
+    const lines = ['আমার মনে হয় বিকেলে যাওয়াই ভালো।', 'আমি হলে একটু সময় হাতে রাখতাম।', 'জায়গাটা খোলামেলা।', 'ছোট একটা লেক আছে।', 'পরিবার নিয়ে যেতে পারেন।'];
+    const review = ReviewPrompts.reviewText(lines);
+    assert.equal(finishDrafts({ variants: [{ review }] }, o, info)[0].review, lines.join(' '));
+    assert.equal(ReviewPrompts.reviewText(review), review);
+});

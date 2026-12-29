@@ -28,7 +28,7 @@ test('the category is used only when the name says nothing', () => {
     assert.deepEqual([b.type.key, b.conflict], ['restaurant', false]);
     assert.equal(typeOf('Bhai Bhai Store', 'Clothing store').type.key, 'fashion');
     assert.equal(typeOf('Bhai Bhai Store', 'Not specified').type.key, 'grocery');
-    assert.equal(typeOf('Lalbagh Fort', 'Tourist attraction').type.key, 'general');
+    assert.equal(typeOf('Lalbagh Fort', 'Tourist attraction').type.key, 'attraction');
     assert.equal(typeOf('', '').type.key, 'general');
 });
 
@@ -92,4 +92,15 @@ test('short and full Plus Codes stay out of corrected fields', () => {
     assert.equal(P.businessLabel(P.businessOf({ ...info, businessKey: 'general' })), 'Shop');
     assert.equal(P.businessOf({ ...info, businessKey: 'fuel' }).type.key, 'fuel');
     assert.equal(typeOf('PizzaBurg', 'Store').type.key, 'restaurant');
+});
+
+test('recognises public places without a manual trade or reference sample', () => {
+    for (const name of ['Binodia Family Park', 'বিনোদিয়া ফ্যামিলি পার্ক']) {
+        assert.equal(typeOf(name, 'Park').type.key, 'park');
+        assert.equal(P.isPublicPlace({ name }), true);
+    }
+    assert.equal(P.isPublicPlace({ name: 'Binodia', category: 'Park' }), true);
+    assert.equal(P.isPublicPlace({ name: 'Binodia Family Park', businessKey: 'restaurant' }), false);
+    assert.equal(P.isPublicPlace({ name: 'Park View Restaurant' }), false);
+    assert.equal(P.isPublicPlace({ name: 'Park View', category: 'Electronics store' }), false);
 });

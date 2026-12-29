@@ -457,7 +457,7 @@
             <p class="helper-text hidden" id="placeGaps"></p>
         </div>
         <div class="field-group" style="margin-top: 10px;">
-            <label for="businessType">Business Type</label>
+            <label for="businessType">Place Type</label>
             <select id="businessType"></select>
             <p class="helper-text" id="businessTypeHint"></p>
         </div>
@@ -465,7 +465,7 @@
 
     <div class="card">
         <div class="field-group">
-            <label for="userVibe">Your Visit Notes</label>
+            <label for="userVibe">Your Visit Notes (optional)</label>
             <textarea id="userVibe" placeholder="যেমন: ১০ বস্তা সিমেন্ট কিনছি, দাম ঠিক ছিল, ডেলিভারি একটু দেরি হইছে"></textarea>
             <div class="variant-tabs" id="noteStarters" style="margin-top: 6px;"></div>
             <p class="helper-text" id="visitModeHint" aria-live="polite"></p>
@@ -519,8 +519,8 @@
                 <label for="reviewLength">Review Length</label>
                 <select id="reviewLength">
                     <option value="short">Short (1-2 sentences)</option>
-                    <option value="medium" selected>Medium (3-4 sentences)</option>
-                    <option value="long">Long (Detailed paragraph)</option>
+                    <option value="medium">Medium (3-4 sentences)</option>
+                    <option value="long" selected>Long (5–7 sentences, 90–150 words)</option>
                 </select>
             </div>
             <div class="field-group">
@@ -571,7 +571,7 @@
             <div class="field-group">
                 <label for="imageCount">Number of Images</label>
                 <input type="number" id="imageCount" min="1" max="4" value="1">
-                <p class="helper-text">The first image is always the shop's signboard: its name, location and goods.</p>
+                <p class="helper-text" id="imageCountHint">The first image is always the shop's signboard: its name, location and goods.</p>
             </div>
             <div class="field-group">
                 <label for="signStyle">Signboard: Style</label>
@@ -582,9 +582,9 @@
                 <p class="helper-text">The shopfront style makes two image requests and carries a small "AI demo" mark.</p>
             </div>
             <div class="field-group">
-                <label for="signLocation">Signboard: Location</label>
+                <label for="signLocation">Place area</label>
                 <input type="text" id="signLocation" autocomplete="off" placeholder="Road, market or area">
-                <p class="helper-text">Printed exactly as written here. Leave empty for no location.</p>
+                <p class="helper-text">Used in prompts and printed on shop signs. Leave empty to omit.</p>
             </div>
             <div class="field-group">
                 <label for="signItems">Signboard: Goods Shown</label>
@@ -632,7 +632,7 @@
                 <label class="inline-check">
                     <input type="checkbox" id="varyImages" checked> Vary the shot for each image
                 </label>
-                <p class="helper-text">After the signboard, vary the layout view, close detail and side view. Turn off to repeat the first photo prompt.</p>
+                <p class="helper-text">Vary the framing and subject across photos.</p>
             </div>
             <div id="groundingGroup">
                 <div class="field-group">
@@ -689,7 +689,7 @@
                     <option value="flow">Google Flow (my character)</option>
                     <option value="generic">Other tools (Veo, Sora, Kling, Runway)</option>
                 </select>
-                <p class="helper-text">The advert shows the signboard and the goods, with nobody on camera. Google Flow puts your saved character on camera. Other tools get an anonymous visitor whose face is never shown.</p>
+                <p class="helper-text">The first mode shows the location without a presenter. Google Flow puts your saved character on camera. Other tools get an anonymous visitor whose face is never shown.</p>
             </div>
             <div class="field-group" id="flowCharacterGroup">
                 <label for="flowCharacter">Flow Character Tag</label>
@@ -754,7 +754,7 @@
         <div class="field-group" id="promptOutputContainer">
             <label for="promptOutput">Image Generation Prompt</label>
             <textarea id="promptOutput"></textarea>
-            <p class="helper-text">Shared setting for photos after the signboard. Edit it and re-render. To change the sign, edit the location and goods in Image Generation Settings.</p>
+            <p class="helper-text">Shared scene for location photos. Edit and re-render without rewriting the review.</p>
             <div class="button-row">
                 <button id="regenerateImagesBtn" class="secondary">Re-render Images</button>
                 <button id="copyImagePromptBtn" class="tonal">Copy Image Prompt</button>

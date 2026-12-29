@@ -242,7 +242,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             sentiment: 'Positive',
             personaStyle: 'Local Guide',
             languageMode: 'auto',
-            reviewLength: 'medium',
+            reviewLength: 'long',
             imageCount: '1',
             imageQuality: '1K',
             aspectRatio: '1:1',
@@ -608,7 +608,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     function updateVisitMode() {
         visitModeHint.textContent = PlaceFacts.hasVisitNotes(userVibeInput.value)
             ? 'Personal review · Your notes set the facts and voice. Visitor feedback stays separate.'
-            : `${personaStyleSelect.value} overview · Add even a short note for a personal review and suggested stars.`;
+            : `${personaStyleSelect.value} review · Notes and writing sample are optional.`;
     }
 
     userVibeInput.addEventListener('input', updateVisitMode);
@@ -646,6 +646,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         refreshVideoPrompt();
     });
 
+    const shopNotesPlaceholder = userVibeInput.placeholder;
     for (const { button, text } of PlaceFacts.NOTE_STARTERS) {
         const chip = document.createElement('button');
         chip.type = 'button';
@@ -1075,7 +1076,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     function renderBusinessType(info) {
         const business = businessOf(info);
         const fragment = document.createDocumentFragment();
-        for (const type of PlaceFacts.BUSINESS_TYPES.concat(PlaceFacts.GENERAL)) {
+        for (const type of PlaceFacts.PLACE_TYPES.concat(PlaceFacts.GENERAL)) {
             const option = document.createElement('option');
             option.value = type.key;
             option.textContent = type === PlaceFacts.GENERAL ? 'Other / not sure' : type.label;
@@ -1085,7 +1086,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         businessTypeSelect.value = business.type.key;
 
         const maps = business.category ? ` Google Maps says "${business.category}".` : '';
-        businessTypeHint.textContent = business.source === 'you' ? `Set by you.${maps}`
+        const publicPlace = PlaceFacts.isPublicPlace(info);
+        for (const field of [signStyleSelect, signItemsInput]) {
+            field.closest('.field-group').classList.toggle('hidden', publicPlace);
+        }
+        noteStarters.classList.toggle('hidden', publicPlace);
+        userVibeInput.placeholder = publicPlace ? 'যেমন: কোন দিকটা ভালো লেগেছে, কী খেয়াল রাখা দরকার' : shopNotesPlaceholder;
+        document.getElementById('imageCountHint').textContent = publicPlace
+            ? 'The first image shows the location. Extra photos explore different views.'
+            : 'The first image shows the shop sign with its name, area and goods.';
+        videoTargetSelect.querySelector('[value="promo"]').textContent = publicPlace ? 'Scenic location video' : 'Shop advert (starts from the signboard)';
+        businessTypeHint.textContent = publicPlace ? 'Location photos and video. Change this only if the place type is incorrect.'
+            : business.source === 'you' ? `Set by you.${maps}`
             : business.source === 'enterprise' ? `Guessed from "Enterprise" in the name.${maps} Change it if the shop sells something else.`
             : business.source === 'name' ? `Worked out from the name.${maps}${business.conflict ? ' Check which one is right.' : ''}`
             : business.source === 'category' ? 'From the Google Maps category, which is often wrong. Check it.'
@@ -1491,9 +1503,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Gemini structured output. It guarantees the shape, so a long review never
     // comes back as unparseable prose. Uppercase types are the REST enum form.
-    function reviewResponseSchema(count, includeImagePrompt) {
+    function reviewResponseSchema(count, includeImagePrompt, length) {
         const text = { type: 'STRING' };
-        const variantProps = { review: text, rating: { type: 'INTEGER' } };
+        const review = length === 'long' ? { type: 'ARRAY', items: text, minItems: 5, maxItems: 7 } : text;
+        const variantProps = { review, rating: { type: 'INTEGER' } };
         const variantRequired = ['review', 'rating'];
         if (includeImagePrompt) {
             variantProps.image_prompt = text;
@@ -1567,8 +1580,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const variants = rawVariants
             .map(v => {
                 if (typeof v === 'string') return { review: PlaceFacts.dropPlusCodeSentences(v.trim()), rating: null, imagePrompt: '' };
-                const review = typeof v.review === 'string' ? v.review.trim()
-                    : typeof v.text === 'string' ? v.text.trim() : '';
+                const review = ReviewPrompts.reviewText(v.review ?? v.text);
                 const ratingNum = Number(v.rating);
                 return {
                     review: PlaceFacts.dropPlusCodeSentences(review),
@@ -1817,7 +1829,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             systemInstruction: { parts: [{ text: systemPrompt }] },
             generationConfig: {
                 responseMimeType: 'application/json',
-                responseSchema: reviewResponseSchema(clampVariantCount(options.variantCount), includeImagePrompt)
+                responseSchema: reviewResponseSchema(clampVariantCount(options.variantCount), includeImagePrompt, options.reviewLength)
             }
         };
 
@@ -1896,6 +1908,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         videoPromptContainer.classList.toggle('hidden', !videoPromptOutput.value);
         characterStillContainer.classList.toggle('hidden', !flow || !characterStillOutput.value);
         videoSettingsNote.textContent = !video ? ''
+            : promo && PlaceFacts.isPublicPlace(place) ? `Set your video tool to ${video.ratio} · ${video.seconds} s for the location shot.`
             : promo ? `Set your video tool to ${video.ratio} · ${video.seconds} s, and upload the signboard image as the first frame.`
             : flow ? `Set Google Flow to ${video.ratio} · ${video.seconds} s. ${normalizeCharacterTag(options.character)} is your saved Flow character.`
             : `Set your video tool to ${video.ratio} · ${video.seconds} s, and paste the Avoid line into its negative-prompt field.`;
@@ -2648,9 +2661,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     // slot is self-contained and can be re-run on its own.
     async function runImageSlot(slot, index, ctx, promptText) {
         const { provider, geminiKey, openaiKey, baseUrl, options, placeSlug, place } = ctx;
-        // The first image is always the signboard, however many are asked for;
-        // the review's own pictures follow it.
-        const sign = index === 0;
+        const publicPlace = PlaceFacts.isPublicPlace(place);
+        const sign = !publicPlace && index === 0;
 
         slot.buttons.innerHTML = '';
         slot.img.style.display = '';
@@ -2690,7 +2702,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 slot.status.textContent = shopfront ? 'Shopfront with its signboard, marked as an AI demo.' : 'Flat signboard design, ready to print.';
                 return;
             }
-            const raw = await render(composeImagePrompt(promptText, slotOptions, index - 1, place));
+            const raw = await render(composeImagePrompt(promptText, slotOptions, publicPlace ? index : index - 1, place));
             const { blob, stripped } = slotOptions.stripMetadata
                 ? await stripImageMetadata(raw)
                 : { blob: raw, stripped: false };
@@ -2851,9 +2863,6 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             currentVariants = finishDrafts(result, options, place);
             if (!currentVariants.length) throw new Error('The model returned no grounded draft. Add a detail about your visit or try again.');
-            if (!options.userVibe) {
-                for (const variant of currentVariants) variant.overview = options.personaStyle;
-            }
             const notesOnly = currentVariants[0].notesOnly;
             currentVisual = result.visual && !notesOnly ? { ...result.visual, businessKey: requestedType } : null;
             if (enableImages) {
@@ -2895,7 +2904,6 @@ document.addEventListener('DOMContentLoaded', async () => {
                     place: place.name,
                     review: currentVariants[0].review,
                     rating: currentVariants[0].rating,
-                    overview: currentVariants[0].overview,
                     imagePrompt: currentVariants[0].imagePrompt || '',
                     visual: currentVisual,
                     insights: currentInsights,
