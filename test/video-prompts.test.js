@@ -1,0 +1,99 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+require('../place-facts.js');
+require('../video-prompts.js');
+const { composeVideoPrompt, composeCharacterStill, VIDEO_DURATION_CHOICES } = globalThis.VideoPrompts;
+
+const place = {
+    name: 'M/s Bappy Enterprise', category: 'Gas station',
+    address: '8V46+Q4J, Maheshpur - Bhairaba Rd, Maheshpur 7340, Bangladesh'
+};
+const personas = ['Local Guide', 'Traveler', 'Family Visitor', 'Business Visitor', 'Food Critic'];
+
+test('every persona uses the resolved trade and one coherent shot, even with old conflicting visuals', () => {
+    const visual = { setting: 'fuel station', signature: 'petrol nozzle' };
+    for (const target of ['flow', 'generic']) {
+        const cameras = new Set();
+        for (const persona of personas) {
+            const args = [persona, place, 'Restaurant seating.', visual, { target, character: 'Manoar' }];
+            const { text } = composeVideoPrompt(...args);
+            cameras.add(text.split('\n').find(line => line.startsWith('Camera:')));
+            assert.match(text, /cement bags/);
+            assert.match(text, /Maheshpur - Bhairaba Rd, Maheshpur/);
+            assert.doesNotMatch(text, /8V46|7340|petrol|fuel|gas station|seating|coffee|plate|restaurant|undefined/i);
+            if (target === 'flow') {
+                const still = composeCharacterStill(...args);
+                assert.match(still, /@Manoar/);
+                assert.match(still, /cement bags/);
+                assert.ok(still.startsWith(text.split('\n')[1]));
+            } else {
+                assert.match(text, /facing away/);
+                assert.doesNotMatch(text, /@Manoar/);
+            }
+        }
+        assert.equal(cameras.size, personas.length);
+    }
+});
+
+test('each duration yields contiguous shot timings with the selected aspect', () => {
+    for (const [target, choices] of Object.entries(VIDEO_DURATION_CHOICES)) {
+        for (const [duration] of choices) {
+            const { text, ratio, seconds } = composeVideoPrompt('Traveler', place, '', null, { target, duration, videoAspect: '9:16' });
+            assert.equal(ratio, '9:16');
+            assert.equal(seconds, Number(duration));
+            let end = 0;
+            for (const [, from, to] of text.matchAll(/^(\d+)-(\d+)s:/gm)) {
+                assert.equal(Number(from), end);
+                assert.ok(Number(to) > end);
+                end = Number(to);
+            }
+            assert.equal(end, seconds);
+        }
+    }
+    const auto = (target, aspectRatio) => composeVideoPrompt('Local Guide', place, '', null, { target, aspectRatio }).ratio;
+    assert.equal(auto('flow', '1:1'), '9:16');
+    assert.equal(auto('generic', '1:1'), '1:1');
+    assert.equal(auto('generic', '4:3'), '16:9');
+    assert.equal(auto('promo', '4:5'), '16:9');
+});
+
+test('a short note can be spoken once in Flow or by the anonymous traveler', () => {
+    const info = { name: 'Pizzaburg', category: 'Restaurant' };
+    const line = 'পিজ্জাটা গরমই ছিল।';
+    const render = (target, persona, spokenLine, dialogue = true) => composeVideoPrompt(persona, info, '',
+        { signature: 'thin crust pizza', setting: 'open kitchen', spokenLine },
+        { target, dialogue, duration: '5' }).text;
+    const food = render('flow', 'Food Critic', line);
+    assert.match(food, /thin crust pizza/);
+    assert.match(food, /open kitchen/);
+    assert.equal(food.split(line).length, 2);
+    assert.match(render('generic', 'Traveler', line), /পিজ্জাটা/);
+    assert.match(render('generic', 'Local Guide', line), /no dialogue/);
+    assert.match(render('flow', 'Traveler', line, false), /no dialogue/);
+    assert.match(render('flow', 'Traveler', ''), /no dialogue/);
+    assert.match(render('generic', 'Traveler', 'one two three four five six seven'), /no dialogue/);
+    assert.doesNotMatch(render('flow', 'Traveler', 'পিন 8V46+Q4J'), /8V46/);
+});
+
+test('advert uses sign edits and keeps the flat and mounted compositions distinct', () => {
+    const info = { ...place, businessKey: 'grocery', signLocation: '8V46+Q4J, মহেশপুর', signItems: 'চাল, ডাল' };
+    const render = signStyle => composeVideoPrompt('Food Critic', info, '', null, { target: 'promo', signStyle }).text;
+    const flat = render('flat');
+    assert.match(flat, /exact name, location/);
+    assert.match(flat, /মহেশপুর/);
+    assert.match(flat, /চাল, ডাল/);
+    assert.match(flat, /printed illustration/);
+    assert.doesNotMatch(flat, /8V46|Maheshpur|fuel|cement|entrance|@me/);
+    assert.match(render('shopfront'), /entrance/);
+    const visitor = composeVideoPrompt('Local Guide', info, '', { signature: 'fuel' }, { target: 'flow' }).text;
+    assert.match(visitor, /চাল/);
+    assert.doesNotMatch(visitor, /fuel|cement/);
+});
+
+test('legacy results use only the opening setting of an image prompt', () => {
+    const { text } = composeVideoPrompt('Local Guide', { name: 'New Jolly Jewellers' },
+        'A mirrored counter in 8V46+Q4J Mirpur. Shot on 85mm.', null, { target: 'generic' });
+    assert.match(text, /mirrored counter/);
+    assert.match(text, /bangle/);
+    assert.doesNotMatch(text, /8V46|85mm/);
+});
