@@ -62,16 +62,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     const { buildReviewSystemPrompt, buildReviewUserPrompt, clampVariantCount, finishDrafts } = ReviewPrompts;
 
     const KEEP_PANEL_KEY = 'keepPanelOnAllTabs';
-    const FLOW_DEFAULT_CHARACTER = '@me';
-    // Flow (Omni) renders up to 12 s. The other tools each cap lower or pick
-    // from fixed lengths (Veo 8 s, Kling and Runway 5 or 10 s), so they get
-    // their own list, and each target remembers its own pick.
-    const VIDEO_DURATION_CHOICES = {
-        flow: [['12', '12 seconds (Flow maximum)'], ['10', '10 seconds']],
-        generic: [['8', '8 seconds (Veo maximum)'], ['5', '5 seconds'], ['10', '10 seconds'], ['12', '12 seconds']],
-        promo: [['8', '8 seconds (Veo maximum)'], ['5', '5 seconds'], ['10', '10 seconds'], ['12', '12 seconds']]
-    };
-    const DEFAULT_VIDEO_DURATIONS = { flow: '12', generic: '8', promo: '8' };
+    const {
+        composeVideoPrompt, composeCharacterStill, FLOW_DEFAULT_CHARACTER, VIDEO_DURATION_CHOICES,
+        DEFAULT_VIDEO_DURATIONS, normalizeCharacterTag, videoDurationFor
+    } = VideoPrompts;
     const PLACE_PHOTO_CACHE_LIMIT = 12;
 
     const providerSelect = document.getElementById('provider');
@@ -414,20 +408,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         updateVideoSettingsVisibility();
     }
 
-    // Flow resolves a saved character from its @tag, so the tag must stay a
-    // single token: "me" or "@ me" would reach Flow as plain words.
-    function normalizeCharacterTag(raw) {
-        const tag = String(raw || '').replace(/\s+/g, '');
-        if (!tag || tag === '@') return FLOW_DEFAULT_CHARACTER;
-        return tag.startsWith('@') ? tag : `@${tag}`;
-    }
-
-    function videoDurationFor(target, raw) {
-        const choices = VIDEO_DURATION_CHOICES[target] || VIDEO_DURATION_CHOICES.flow;
-        const value = String(raw || '');
-        return choices.some(([v]) => v === value) ? value : (DEFAULT_VIDEO_DURATIONS[target] || DEFAULT_VIDEO_DURATIONS.flow);
-    }
-
     // The options depend on the target, so they are rebuilt on every target
     // change (dropdown.js re-syncs its listbox from the mutation).
     function renderVideoDurationOptions() {
@@ -446,9 +426,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     function updateVideoSettingsVisibility() {
         const flow = videoTargetSelect.value === 'flow';
         flowCharacterGroup.classList.toggle('hidden', !flow);
+        const supportsLine = flow || (videoTargetSelect.value === 'generic' && personaStyleSelect.value === 'Traveler');
+        videoDialogueInput.closest('.field-group').classList.toggle('hidden', !supportsLine);
         videoDialogueLabel.textContent = flow
-            ? `${normalizeCharacterTag(flowCharacterInput.value)} speaks one short line on camera`
-            : 'Traveler persona speaks one short line on camera';
+            ? `${normalizeCharacterTag(flowCharacterInput.value)} speaks a short line from your notes`
+            : 'Traveler persona speaks a short line from your notes';
     }
 
     // ---------- Image model field ----------
@@ -627,7 +609,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const target = videoTargetSelect.value;
                 videoDurationByTarget[target] = videoDurationFor(target, videoDurationSelect.value);
             }
-            if (el === videoTargetSelect || el === flowCharacterInput) updateVideoSettingsVisibility();
+            if (el === videoTargetSelect || el === flowCharacterInput || el === personaStyleSelect) updateVideoSettingsVisibility();
             if (VIDEO_PROMPT_INPUTS.indexOf(el) !== -1) refreshVideoPrompt();
             savePreferences();
         });
@@ -1899,421 +1881,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         return `${shot}. Same place, materials, palette and light as this description: ${base}. ${style}. ${IMAGE_GUARD}`;
     }
 
-    // ---------- Video prompt ----------
-    // Composed here rather than asked of the model: switching persona, target,
-    // length or aspect rebuilds it instantly and for free, and it still works
-    // with image generation off. The place-specific parts come from the
-    // model's visual brief (signature detail, setting, spoken line).
-    //
-    // Two targets:
-    // - Google Flow: the person on camera is the user's saved Flow character,
-    //   referenced by its tag (default @me), so Flow renders the user - face
-    //   included - consistently through the clip. The tag is never written in
-    //   the possessive ("@me's"), which would stop Flow resolving it.
-    // - Other tools (Veo, Sora, Kling, Runway): an anonymous visitor whose face
-    //   never reads, so no generated stranger is identifiable.
-    //
-    // Video models read the opening sentence hardest, then a short labelled
-    // block. Each persona has four beats whose timestamps are spread over the
-    // chosen length (10 or 12 s - Google Flow allows up to 12 s).
-    const VIDEO_PERSONA_SHOTS = {
-        'Local Guide': {
-            hook: { flow: '{me} shows a friend around', anon: 'A local walking someone through' },
-            character: 'a regular who knows the place well, relaxed and confident',
-            subject: 'one local resident in everyday clothes, filmed from behind or over the shoulder so the face never reads clearly, other people soft in the background',
-            rig: 'handheld at chest height with honest micro-shake, 35mm, deep enough focus that the whole room reads',
-            camera: {
-                flow: 'a continuous walking tracking shot that follows {me} from the frontage through the entrance and into the space',
-                anon: 'a continuous walking tracking shot that drifts past the frontage then pushes through the entrance in one unbroken move'
-            },
-            beats: {
-                flow: [
-                    '{me} walks up to the frontage and glances back at the camera, the street alive behind',
-                    '{me} steps through the entrance as the exposure rolls from daylight to the interior light',
-                    '{me} leads the camera past the seating toward {signature} and points it out',
-                    '{me} stops beside it and turns to the camera with {reaction}, and the frame settles'
-                ],
-                anon: [
-                    'the frontage and the street it sits on',
-                    'they step through the doorway and the exposure rolls from daylight to interior light',
-                    'the walk carries on past the seating, other visitors soft in the background',
-                    'the walk slows and settles on {signature}'
-                ]
-            },
-            still: '{me} standing at the frontage, glancing back at the camera as if inviting a friend in, the street alive behind',
-            audio: 'location sound only - street noise crossfading to room tone, real overlapping chatter, footsteps, a door',
-            scene: 'the entrance and the space just inside, lived-in and everyday',
-            signature: 'the one detail the place is known for',
-            avoid: 'crowd faces in sharp focus'
-        },
-        'Food Critic': {
-            hook: { flow: '{me} tastes the signature dish at', anon: 'Close-up food cinematography of a plated dish at' },
-            character: 'a discerning food writer, composed and attentive',
-            subject: 'the dish is the subject - no full person in frame, at most one pair of anonymous hands entering from the right, cropped at the forearm, no face',
-            rig: {
-                flow: 'slider on a locked tripod at table height, 50mm, shallow depth of field that racks between the food and {me}',
-                anon: 'motorised slider on a locked tripod head, 85mm macro at T2.0, very shallow depth of field at plate height'
-            },
-            camera: {
-                flow: 'a slow lateral slider move across the table and back to {me} - no handheld, no orbit, no zoom',
-                anon: 'a slow lateral slider push across the plate holding focus on the hero element - no handheld, no orbit, no zoom'
-            },
-            beats: {
-                flow: [
-                    '{me} seated at the table with {signature} in front, studying it closely',
-                    'the slider glides in close across {signature}, its surface texture and detail catching the light, {me} soft behind it',
-                    '{me} takes a first taste and pauses on it as the focus racks back onto the face',
-                    '{me} looks up at the camera with {reaction}, the food still sharp in the foreground'
-                ],
-                anon: [
-                    'extreme macro on surface texture, glaze and crumb catching the light',
-                    'the slider pulls back to reveal the whole plate with steam curling through the backlight',
-                    'hands enter and make one decisive move - a cut, a lift, a pour',
-                    'the focus racks to follow the move and settles on {signature}'
-                ]
-            },
-            still: '{me} seated at a table with {signature} in front, studying it closely',
-            audio: 'close dry foley - cutlery on ceramic, a low sizzle from the kitchen, dining-room chatter pushed two rooms back, no music',
-            scene: 'a table setting in the dining room, blurred seating behind',
-            signature: 'the signature dish',
-            avoid: 'duplicated cutlery, food morphing'
-        },
-        Traveler: {
-            hook: { flow: '{me} vlogs a first visit to', anon: 'A solo travel vlogger filming themselves at' },
-            character: 'a solo traveller with a small backpack, curious and upbeat, holding a compact camera on a handheld gimbal',
-            subject: 'one solo traveler with a small backpack, arm extended holding a compact camera mounted on a handheld three-axis gimbal with a visible joystick thumb-control, framed at arm\'s length, face angled away so it never reads clearly',
-            rig: 'the gimbal glide itself - floaty, weightless, zero shake, 18mm wide with a slight barrel bend and walking bob',
-            camera: {
-                flow: 'a selfie-style gimbal walk with {me} at arm\'s length talking to the lens, plus one joystick whip-pan off {me} across the location before easing back',
-                anon: 'a smooth gimbal-stabilised forward walk plus one joystick whip-pan that swings the frame off the traveler and across the location before easing part-way back'
-            },
-            beats: {
-                flow: [
-                    '{me} walks toward the place at arm\'s length from the lens, talking to camera as it comes into view behind',
-                    'the joystick pan sweeps off {me} and across the busiest part of the place, sun flaring through',
-                    'the pan eases back to {me}, who steps in closer to {signature}',
-                    '{me} turns to the lens with {reaction}, the place framed over the shoulder'
-                ],
-                anon: [
-                    'the traveler at arm\'s length, face angled away, while the place moves behind them',
-                    'the joystick pan sweeps off them and across the busiest layer of the location, sun flaring through',
-                    'the gimbal keeps pushing forward through the space',
-                    'it settles on {signature} with the traveler\'s shoulder still in the bottom of frame'
-                ]
-            },
-            still: '{me} holding a small gimbal camera at arm\'s length, talking to the lens with the place behind',
-            audio: 'dense on-location ambience with light wind on the mic and footsteps',
-            scene: 'the approach and the busiest part of the place',
-            signature: 'the most distinctive view',
-            avoid: 'crowd faces in sharp focus, camera floating detached from the hand',
-            speaks: true
-        },
-        'Family Visitor': {
-            hook: { flow: '{me} spends an afternoon with family at', anon: 'A parent and child spending an afternoon at' },
-            character: 'a warm, easygoing parent, with one young child who is only ever seen from behind',
-            subject: 'one adult and one child at mid-distance, both seen from behind, faces never turned toward camera, the frame cluttered and warm rather than composed',
-            rig: 'one-handed phone at chest height with no stabiliser - genuine shake, a horizon off by a degree, one autofocus hunt, 26mm and everything sharp',
-            camera: {
-                flow: 'a loose reactive pan that follows whoever is moving, then a tilt down to child height and back up to {me}',
-                anon: 'a loose reactive pan following whoever is moving, then a tilt down to child height and back up with a small overshoot'
-            },
-            beats: {
-                flow: [
-                    '{me} and the child settle in, the frame cluttered and warm, the child drifting off-centre',
-                    'a loose pan across the table and the space around them',
-                    'a tilt down to {signature} at child height',
-                    'the tilt rushes back up to {me}, who looks at the camera with {reaction}'
-                ],
-                anon: [
-                    'wide of the group settling in, a subject drifting off-centre before the operator recentres',
-                    'a loose pan across the table or the space',
-                    'a tilt down to {signature} at kid height',
-                    'a rushed tilt back up as the shot ends mid-move'
-                ]
-            },
-            still: '{me} sitting at a table beside a young child seen from behind, turning toward the camera',
-            audio: 'overlapping family chatter with a child\'s laugh over the top, chairs scraping, venue music leaking in tinny and distant',
-            scene: 'an open area with room to walk, seating along one side',
-            signature: 'the spot the kids head for first',
-            avoid: 'distorted child proportions, merging figures'
-        },
-        'Business Visitor': {
-            hook: { flow: '{me} works from a quiet table at', anon: 'A professional settling in to work at' },
-            character: 'a composed professional with a laptop and a coffee',
-            subject: 'one person in smart clothing at mid-shot from behind or three-quarters back, laptop bag and coffee, no face toward camera',
-            rig: 'tripod, 35mm, clean and steady, no shake',
-            camera: {
-                flow: 'a slow, steady push in toward {me} at the table',
-                anon: 'a slow push in, or locked off while the subject moves through the frame'
-            },
-            beats: {
-                flow: [
-                    '{me} seated at a quiet corner table, laptop open and a coffee beside it, eyes on the screen',
-                    'the push eases in as {me} types, then lifts the cup for a sip',
-                    'steam rises from the cup as the screen glow lands on {me}',
-                    '{me} glances up from the screen to the camera with {reaction}'
-                ],
-                anon: [
-                    'the corner of the room, clean lines and an empty table',
-                    'they set a laptop and a coffee down and sit',
-                    'the push continues as steam rises from the cup',
-                    'the push settles as the screen glow lands on their hands'
-                ]
-            },
-            still: '{me} seated at a quiet corner table, laptop open and a coffee beside it, eyes on the screen',
-            audio: 'quiet room tone - low keyboard clicks, a distant espresso machine',
-            scene: 'a quiet corner table or lobby seating, clean lines',
-            signature: 'a quiet corner table',
-            avoid: 'duplicated laptop screens, legible screen text'
-        }
-    };
-
-    // Sentiment never changes the rig, only the set dressing, the pace and how
-    // the character reacts at the end.
-    const VIDEO_MOOD_HINTS = {
-        Positive: { pace: '', dressing: 'warm and cared-for, everything in its place' },
-        Average: { pace: ', unhurried', dressing: 'ordinary and a little worn, nothing staged' },
-        Negative: { pace: ', slower and flatter', dressing: 'tired surfaces, harsh flat light, empty seats' },
-        Funny: { pace: ', held a beat too long', dressing: 'one small absurd detail left in the frame' }
-    };
-
-    const VIDEO_REACTIONS = {
-        Positive: 'a genuine, satisfied smile and a small nod',
-        Average: 'a fair, so-so shrug and a half smile',
-        Negative: 'a flat, unimpressed look, restrained rather than theatrical',
-        Funny: 'a deadpan double take, played completely straight'
-    };
-
-    const STILL_EXPRESSIONS = {
-        Positive: 'with a relaxed, genuine smile',
-        Average: 'with an easy, neutral expression',
-        Negative: 'with an unimpressed, neutral expression',
-        Funny: 'with a mock-serious expression'
-    };
-
-    const VIDEO_GRADE_HINTS = {
-        photorealistic: 'natural available light, true colour, no grade',
-        cinematic: 'cinematic contrast, shaped key light, wide dynamic range',
-        'golden-hour': 'low golden-hour sun, long shadows, warm haze',
-        'night-vibrant': 'after dark, practical and neon sources, rich saturated shadows'
-    };
-
-    // Negated nouns still summon what they name, so these live on a detachable
-    // trailing line meant for the tool's own negative-prompt field.
-    const VIDEO_BASE_AVOID = ['readable text', 'watermark', 'subtitles', 'extra limbs', 'warped hands', 'sudden cuts'];
-
-    const VIDEO_FRAMES = {
-        '16:9': 'Widescreen framing, the space readable around the subject.',
-        '9:16': 'Vertical framing, subject centred with headroom above.',
-        '1:1': 'Square framing, subject centred.'
-    };
-
-    const cleanVideoText = collapseSpace;
-
-    // The street number and the post code are noise; the city is a look cue.
-    function videoLocality(placeInfo) {
-        return signLocationOf(placeInfo).split(',').map(part => part.trim()).filter(Boolean).slice(-2).join(', ');
-    }
-
-    // "a Bangladeshi restaurant", or just "a venue" when the scraper missed it.
-    // Maps writes categories in sentence case; a lone word like "Restaurant"
-    // is a common noun, while a longer one may start with a proper adjective.
-    function videoVenuePhrase(placeInfo) {
-        const business = businessOf(placeInfo);
-        let category = cleanVideoText(businessLabel(business));
-        if (!placeInfo || category === PlaceFacts.GENERAL.label) return 'a venue';
-        if (!/\s/.test(category) || business.type !== PlaceFacts.GENERAL) category = category.toLowerCase();
-        return `${/^[aeiou]/i.test(category) ? 'an' : 'a'} ${category}`;
-    }
-
-    // Video models take a handful of ratios; the image dropdown offers shapes
-    // like 8:1 that none of them accept, so "match image" buckets the ratio.
-    // Flow renders only 16:9 and 9:16, so a square image maps to vertical there.
-    function videoAspect(choice, imageRatio, flow) {
-        let ratio = choice;
-        if (ratio !== '16:9' && ratio !== '9:16') {
-            const [w, h] = String(imageRatio || '1:1').split(':').map(Number);
-            const r = (w > 0 && h > 0) ? w / h : 1;
-            // 4:3 and wider is landscape; 4:5 and taller is the portrait crop
-            // social video actually uses. Everything between reads as square.
-            ratio = r >= 1.3 ? '16:9' : (r <= 0.8 || flow) ? '9:16' : '1:1';
-        }
-        return { ratio, framing: VIDEO_FRAMES[ratio] };
-    }
-
-    // The visual brief's setting is written for exactly this. Without it the
-    // image prompt makes the next best scene bed - but its still-photography
-    // vocabulary fights the Camera line and has to come out first.
-    function videoSceneBed(imagePrompt, placeInfo, persona, visual) {
-        if (visual && visual.setting) return visual.setting;
-
-        const bed = cleanVideoText(imagePrompt)
-            .replace(/\bstyle guidance:[^.]*/gi, '')
-            .replace(/\b(shot on|captured with|photographed (?:on|with))[^.,;]*/gi, '')
-            .replace(/\b(4k|8k|ultra[- ]?hd|highly detailed|masterpiece|best quality|award[- ]winning|dslr|hdr|sharp focus|bokeh)\b/gi, '')
-            .split(/(?<=\.)\s+/).slice(0, 2).join(' ')
-            .replace(/\s{2,}/g, ' ')
-            .replace(/\s+([,.;])/g, '$1')
-            .replace(/^[\s,;.-]+|[\s,;.-]+$/g, '');
-        if (bed.length >= 15) return bed;
-
-        // Images can be switched off entirely, so fall back to the scraped facts.
-        const info = placeInfo || {};
-        const name = cleanVideoText(info.name);
-        const locality = videoLocality(info);
-        const price = cleanVideoText(info.priceLevel);
-        const tier = /^\${1,2}$/.test(price) ? 'casual and everyday' : /^\${3,4}$/.test(price) ? 'upscale and refined' : '';
-        const built = [
-            `${videoVenuePhrase(info)}${name ? ` called ${name}` : ''}`,
-            locality ? `in ${locality}` : '',
-            `- ${persona.scene}`
-        ].filter(Boolean).join(' ');
-        return tier ? `${built}, ${tier}` : built;
-    }
-
-    // "0-3s", "3-6s", ... for 12 s; "0-2.5s", "2.5-5s", ... for 10 s.
-    function beatWindows(seconds, count) {
-        const at = n => String(Math.round(n * 10) / 10);
-        return Array.from({ length: count }, (_, i) => `${at(seconds * i / count)}-${at(seconds * (i + 1) / count)}s`);
-    }
-
-    function videoSeconds(target, raw) {
-        return Number(videoDurationFor(target, raw));
-    }
-
-    // Shared by the video and still prompts so both describe the same moment.
-    function videoParts(personaStyle, placeInfo, visual, options) {
-        const persona = VIDEO_PERSONA_SHOTS[personaStyle] || VIDEO_PERSONA_SHOTS['Local Guide'];
-        const flow = options.target === 'flow';
-        const mode = flow ? 'flow' : 'anon';
-        const me = normalizeCharacterTag(options.character);
-        const brief = visual || {};
-        const info = placeInfo || {};
-        const locality = videoLocality(info);
-        const fill = text => String(text || '')
-            .replace(/\{me\}/g, me)
-            .replace(/\{signature\}/g, brief.signature || persona.signature)
-            .replace(/\{reaction\}/g, VIDEO_REACTIONS[options.sentiment] || VIDEO_REACTIONS.Positive);
-        const pick = field => (field && typeof field === 'object' && !Array.isArray(field) ? field[mode] : field);
-        return {
-            persona, flow, me, brief, info, fill, pick,
-            setting: [videoVenuePhrase(info), locality ? `in ${locality}` : ''].filter(Boolean).join(' '),
-            aspect: videoAspect(options.videoAspect, options.aspectRatio, flow),
-            seconds: videoSeconds(options.target, options.duration)
-        };
-    }
-
-    function composeVideoPrompt(personaStyle, placeInfo, imagePrompt, visual, options) {
-        const { persona, flow, me, brief, info, fill, pick, setting, aspect, seconds } = videoParts(personaStyle, placeInfo, visual, options);
-        const mood = VIDEO_MOOD_HINTS[options.sentiment] || VIDEO_MOOD_HINTS.Positive;
-        const grade = VIDEO_GRADE_HINTS[options.imageStyle] || VIDEO_GRADE_HINTS.photorealistic;
-        // A rating is a number with no visual; a review count is a crowd -
-        // except in a negative take, whose dressing is the empty room.
-        const crowd = Number(info.reviewCount) >= 500 && options.sentiment !== 'Negative'
-            ? 'busy, people moving through the frame' : '';
-
-        const lines = [`${fill(pick(persona.hook))} ${setting}: one continuous ${seconds}-second shot.`, ''];
-        const add = (label, value) => {
-            const v = cleanVideoText(value).replace(/[.,;\s]+$/, '');
-            if (v) lines.push(`${label}: ${v}.`);
-        };
-
-        if (flow) {
-            add('Character', `${me}, ${persona.character}, in their own saved look. Keep ${me} identical to the saved Flow character in every frame - same face, hair, build and clothes`);
-        }
-        add('Setting', [videoSceneBed(imagePrompt, info, persona, brief), mood.dressing, crowd].filter(Boolean).join('; '));
-        if (!flow) add('Subject', persona.subject);
-        add('Camera', `${fill(pick(persona.camera))}${mood.pace}. Rig: ${fill(pick(persona.rig))}`);
-
-        const windows = beatWindows(seconds, 4);
-        lines.push('Timeline:');
-        pick(persona.beats).forEach((beat, i) => lines.push(`${windows[i]}: ${fill(beat)}.`));
-
-        add('Lighting', grade);
-
-        const line = brief.spokenLine;
-        let audio = persona.audio;
-        if (flow) {
-            audio += options.dialogue && line
-                ? `. At ${windows[3]} ${me} says: "${line}" - natural delivery, no subtitles`
-                : ', no dialogue';
-        } else if (persona.speaks && options.dialogue) {
-            audio += line
-                ? `; the traveler says "${line}" to camera, low in the mix, not lip-synced`
-                : `; the traveler says one short unscripted line to camera, low in the mix, not lip-synced${options.languageMode === 'en' ? ', spoken in English'
-                    : options.languageMode === 'local' ? ', spoken in the local language of the location' : ''}`;
-        } else {
-            audio += ', no dialogue';
-        }
-        add('Audio', audio);
-
-        lines.push('');
-        lines.push(`Format: ${aspect.ratio}, ${seconds} seconds, one continuous take with no cuts. ${aspect.framing}`);
-        const avoid = VIDEO_BASE_AVOID.concat(persona.avoid, flow ? ['face or clothes changing between frames'] : []);
-        lines.push(`Avoid: ${avoid.join(', ')}.`);
-
-        return { text: lines.join('\n'), ratio: aspect.ratio, seconds };
-    }
-
-    // An advert for the shop, not a visit to it: the finished signboard image is
-    // the first frame and the goods do the talking, so there is nobody on
-    // camera and nothing said about how a visit went.
-    function composePromoVideo(placeInfo, options) {
-        const info = placeInfo || {};
-        const { type } = businessOf(info);
-        const goods = signItemsOf(info) || 'the shop\'s goods';
-        const locality = videoLocality(info);
-        // Landscape or vertical only; the sign itself is landscape.
-        const aspect = videoAspect(options.videoAspect === 'auto' ? '16:9' : options.videoAspect, '', true);
-        const seconds = videoSeconds('promo', options.duration);
-        const windows = beatWindows(seconds, 4);
-        // The move has to start from the picture the signboard style makes.
-        const shopfront = options.signStyle !== 'flat';
-        const text = [
-            `Animated shop advert for ${videoVenuePhrase(info)}${locality ? ` in ${locality}` : ''}: one continuous ${seconds}-second move from the signboard to the goods and back.`,
-            '',
-            'Start frame: the supplied signboard image. Its lettering stays exactly as supplied - same spelling, same position, sharp and still in every frame.',
-            `Goods: ${goods}. Blank, unbranded packaging, each item keeping its shape and count throughout.`,
-            shopfront
-                ? 'Set: the shopfront in the supplied image, its walls, shutter and pavement unchanged throughout.'
-                : `Set: a clean cream studio table under the sign, soft backdrop with accents of ${type.colour}.`,
-            'Camera: locked and smooth on a motion-control arm, 35mm, everything in focus, no handheld shake.',
-            'Timeline:',
-            `${windows[0]}: ${shopfront ? 'a gentle push in on the signboard' : 'the signboard fills the frame'}, held long enough to read.`,
-            shopfront
-                ? `${windows[1]}: the camera eases down from the sign to the open shopfront and the goods stacked at the entrance.`
-                : `${windows[1]}: the camera eases down from the sign to the table as the painted goods become real ones, one after another.`,
-            `${windows[2]}: a slow glide along the ${shopfront ? 'stock' : 'row'}, light passing over each surface: ${goods}.`,
-            `${windows[3]}: the camera eases back until the sign and the goods share the frame, then holds still for the last second.`,
-            shopfront
-                ? 'Lighting: the soft daylight of the supplied image, true colours.'
-                : 'Lighting: bright, even studio light with soft shadows and true colours.',
-            `Audio: light local percussion${shopfront ? ' over quiet street sound' : ' with one soft sound as each item lands'}. No speech.`,
-            '',
-            `Format: ${aspect.ratio}, ${seconds} seconds, one continuous take with no cuts. ${aspect.framing}`,
-            'Avoid: people, hands, changed or extra lettering, prices, phone numbers, brand logos, watermark, subtitles, warped objects, sudden cuts.'
-        ].join('\n');
-        return { text, ratio: aspect.ratio, seconds };
-    }
-
-    // The opening frame of the Flow video as a still: generate it in Flow with
-    // the saved character, then start the video from it (Frames to Video) so
-    // the face, outfit and place are locked in before anything moves.
-    function composeCharacterStill(personaStyle, placeInfo, imagePrompt, visual, options) {
-        const { persona, me, brief, info, fill, setting, aspect } = videoParts(personaStyle, placeInfo, visual, options);
-        const expression = STILL_EXPRESSIONS[options.sentiment] || STILL_EXPRESSIONS.Positive;
-        const style = IMAGE_STYLE_HINTS[options.imageStyle] || IMAGE_STYLE_HINTS.photorealistic;
-        const orientation = aspect.ratio === '16:9' ? 'Horizontal 16:9 frame' : 'Vertical 9:16 frame';
-        return [
-            `${fill(persona.still)}, ${expression}.`,
-            `Location: ${setting}; ${videoSceneBed(imagePrompt, info, persona, brief)}.`,
-            `${style}.`,
-            `Chest-height 35mm perspective, ${me} in sharp focus with natural skin texture, the place clearly readable behind.`,
-            `${orientation}.`,
-            `Keep ${me} exactly as the saved character - same face, hair, build and clothes. ${IMAGE_GUARD}`
-        ].map(cleanVideoText).join(' ');
-    }
-
     function currentVideoOptions() {
         return {
             sentiment: sentimentSelect.value,
@@ -2338,8 +1905,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const options = currentVideoOptions();
         const flow = options.target === 'flow';
         const promo = options.target === 'promo';
-        const video = !ready ? null : promo ? composePromoVideo(place, options)
-            : composeVideoPrompt(personaStyleSelect.value, place, promptOutput.value, currentVisual, options);
+        const video = !ready ? null : composeVideoPrompt(personaStyleSelect.value, place, promptOutput.value, currentVisual, options);
 
         if (!videoPromptDirty) videoPromptOutput.value = video ? video.text : '';
         if (!characterStillDirty) {
