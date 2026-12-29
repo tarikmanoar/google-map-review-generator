@@ -465,10 +465,10 @@
 
     <div class="card">
         <div class="field-group">
-            <label for="userVibe">Your Visit (Additional Context)</label>
+            <label for="userVibe">Your Visit Notes</label>
             <textarea id="userVibe" placeholder="যেমন: ১০ বস্তা সিমেন্ট কিনছি, দাম ঠিক ছিল, ডেলিভারি একটু দেরি হইছে"></textarea>
             <div class="variant-tabs" id="noteStarters" style="margin-top: 6px;"></div>
-            <p class="helper-text">Rough notes are fine. The review tells your visit from them, plus the shop's details and what other visitors say. Without notes you get a Local Guide overview of the place, good and bad.</p>
+            <p class="helper-text" id="visitModeHint" aria-live="polite"></p>
         </div>
         <div class="field-group">
             <label for="sentiment">Review Type</label>
@@ -505,9 +505,15 @@
                 <label for="languageMode">Review Language</label>
                 <select id="languageMode">
                     <option value="auto" selected>Auto (Local if relevant)</option>
+                    <option value="bn">বাংলা (Bangla)</option>
                     <option value="en">English</option>
                     <option value="local">Dominant local language</option>
                 </select>
+            </div>
+            <div class="field-group">
+                <label for="writingSample">My Writing Style (optional)</label>
+                <textarea id="writingSample" maxlength="600" placeholder="Paste a short review you wrote in your own words"></textarea>
+                <p class="helper-text">Saved on this device and sent to your selected text provider with each draft for tone and wording. Leave out personal details. Clear to stop using it.</p>
             </div>
             <div class="field-group">
                 <label for="reviewLength">Review Length</label>
@@ -726,7 +732,7 @@
         <div class="field-group hidden" id="insightsContainer">
             <label>What Other Visitors Say</label>
             <p id="insightsOutput" style="white-space: pre-line; font-size: 13px; line-height: 1.5; margin: 4px 0;"></p>
-            <p class="helper-text">Read from the latest reviews on this page. The text below uses these points and credits them to other visitors.</p>
+            <p class="helper-text">Based on recent reviews visible on this page. Your own draft is below.</p>
         </div>
         <div class="field-group" id="reviewOutputContainer">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
@@ -790,6 +796,7 @@
 
     <script src="maps-url.js"></script>
     <script src="place-facts.js"></script>
+    <script src="review-prompts.js"></script>
     <script src="signboard.js"></script>
     <script src="sidepanel.js"></script>
     <!-- After sidepanel.js, so the selects already hold their saved values
