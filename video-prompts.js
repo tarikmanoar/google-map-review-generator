@@ -10,7 +10,7 @@
         generic: [['8', '8 seconds (Veo maximum)'], ['5', '5 seconds'], ['10', '10 seconds'], ['12', '12 seconds']],
         promo: [['8', '8 seconds (Veo maximum)'], ['5', '5 seconds'], ['10', '10 seconds'], ['12', '12 seconds']]
     };
-    const DEFAULT_VIDEO_DURATIONS = { flow: '12', generic: '8', promo: '8' };
+    const DEFAULT_VIDEO_DURATIONS = { flow: '12', generic: '12', promo: '12' };
 
     function normalizeCharacterTag(raw) {
         const tag = clean(raw).replace(/\s+/g, '');
@@ -199,7 +199,36 @@
             + scene.actor + '.' + detail + ' No added text or logos.';
     }
 
-    // Save the final 40% for an unhurried reaction and an optional line.
+    // Voice runs across the shot, with a short ambient lead-in and tail.
+    // Never cut a sentence mid-word when switching to a shorter duration.
+    function audioDirection(persona, info, visual, options, seconds, ambience) {
+        if (!options.dialogue) return 'Audio: ' + ambience + ', no dialogue.';
+        const traveler = persona === 'Traveler';
+        const type = facts.businessOf(info).type.key;
+        const limit = (seconds - 1) * 2;
+        const fits = line => /[অ-হ]/.test(line) && !/[a-z]/i.test(line)
+            && !facts.hasPlusCode(line) && !facts.conflictsWithTrade(info, line)
+            && line.split(/\s+/).length <= limit;
+        const candidates = [visual.spokenLine, ...(options.review || '').split(/(?<=[।!?])\s*/u)];
+        const stale = visual.businessKey && visual.businessKey !== type;
+        let line = !stale && candidates.find(value => typeof value === 'string' && fits(value.trim()));
+        if (!line && type === 'park') {
+            line = traveler ? 'চলুন, পার্কটা একটু হেঁটে ঘুরে দেখি।' : 'পার্কে এলে একটু সময় হাতে নিয়ে আসবেন।';
+        }
+        if (!line) line = traveler ? 'চলুন, জায়গাটা একটু ঘুরে দেখি।' : 'এই দিকটা একটু খেয়াল করে দেখুন।';
+        const voice = traveler ? 'Traveler sharing a discovery with a friend' : 'Local Guide giving a neighbour a practical tip';
+        const speaker = options.target === 'flow'
+            ? normalizeCharacterTag(options.character) + ' speaks on camera with natural lip sync. Keep the face visible while speaking'
+            : 'One off-camera voiceover, no visible speaker';
+        return [
+            'Audio: ' + ambience + ' low under the voice.',
+            speaker + '. Conversational Bangla (Bangladesh), like a ' + voice + '.',
+            'From 0.5s to ' + (seconds - 0.5) + 's, say exactly once at an easy pace: “' + clean(line) + '”',
+            'No translation, extra speech or subtitles. Let the ambience continue after the line.'
+        ].join(' ');
+    }
+
+    // Save the final 40% for an unhurried reaction.
     function timeline(seconds, start, move, finish) {
         const reveal = seconds <= 5 ? 1 : 2;
         const settle = Math.ceil(seconds * 0.6);
@@ -214,15 +243,11 @@
         const info = placeInfo || {};
         const brief = visual || {};
         if (options.target === 'promo') {
-            return facts.isPublicPlace(info) ? composeLocationFilm(setting(info, brief, imagePrompt), options)
-                : composePromoVideo(info, options);
+            return facts.isPublicPlace(info) ? composeLocationFilm(persona, info, brief, options, imagePrompt)
+                : composePromoVideo(persona, info, brief, options);
         }
         const { venue, flow, actor, shot, ratio, opening } = visitorScene(persona, info, imagePrompt, brief, options);
         const seconds = Number(videoDurationFor(options.target, options.duration));
-        const line = brief.businessKey && brief.businessKey !== venue.type.key ? '' : clean(brief.spokenLine);
-        const speak = options.dialogue && (flow || persona === 'Traveler') && line
-            && !facts.hasPlusCode(brief.spokenLine)
-            && line.split(/\s+/).length <= Math.floor(seconds * 0.4) * 3;
         const reaction = REACTIONS[options.sentiment] || REACTIONS.Positive;
         const finish = flow
             ? 'ease focus back to ' + actor + ' for ' + reaction
@@ -231,16 +256,16 @@
             'One continuous ' + seconds + '-second location shot.',
             opening,
             'Camera: ' + shot.camera + '.',
-            timeline(seconds, 'hold the opening composition', shot.move, finish
-                + (speak ? '. ' + (flow ? actor : 'The traveler') + ' says once, naturally, “' + line + '”' : '')),
-            'Audio: ' + venue.audio + (speak ? ', low under the voice.' : ', no dialogue.'),
+            timeline(seconds, 'hold the opening composition', shot.move, finish),
+            audioDirection(persona, info, brief, options, seconds, venue.audio),
             'Maintain the same light direction, object positions, scale and wardrobe as the opening frame.',
             'Avoid: cuts, whip pans, invented lettering, overlays, subtitles, duplicated objects, warped hands, changing faces.'
         ].join('\n');
         return { text, ratio, seconds };
     }
 
-    function composeLocationFilm(venue, options) {
+    function composeLocationFilm(persona, info, brief, options, imagePrompt) {
+        const venue = setting(info, brief, imagePrompt);
         const seconds = Number(videoDurationFor('promo', options.duration));
         const ratio = videoAspect(options, true);
         const text = [
@@ -250,14 +275,14 @@
             timeline(seconds, 'hold a wide view with depth from foreground to background',
                 'pan slowly a few degrees towards ' + venue.detail,
                 'let the camera settle on that detail in its surroundings'),
-            'Audio: ' + venue.audio + ', no dialogue.',
+            audioDirection(persona, info, brief, options, seconds, venue.audio),
             'Preserve the reference layout, scale and light throughout. Keep distant visitors indistinct.',
             'Avoid: invented landmarks, cuts, sudden zooms, captions, logos, warped geometry.'
         ].join('\n');
         return { text, ratio, seconds };
     }
 
-    function composePromoVideo(info, options) {
+    function composePromoVideo(persona, info, brief, options) {
         const { location, audio } = setting(info, {});
         const seconds = Number(videoDurationFor('promo', options.duration));
         const ratio = videoAspect(options);
@@ -278,7 +303,7 @@
                     : 'tilt down slowly from the lettering towards the matching detail at the entrance',
                 seconds <= 5 ? 'settle on that detail and hold steady'
                     : 'ease back to the full sign, holding the final second still'),
-            'Audio: ' + (flat ? 'a soft paper rustle' : audio) + ', no dialogue.',
+            audioDirection(persona, info, brief, options, seconds, flat ? 'a soft paper rustle' : audio),
             'Avoid: people, hands, extra or rewritten text, new logos, subtitles, floating products, morphing, cuts.'
         ].join('\n');
         return { text, ratio, seconds };

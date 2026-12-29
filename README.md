@@ -22,7 +22,7 @@ a sample Local Guide draft could read
 
 > এখান থেকে ১০ বস্তা সিমেন্ট কিনছি। দামটা ঠিকই ছিল, তবে মালটা হাতে পাইছি একদিন দেরিতে।
 
-The model is asked to keep visitor feedback in **What Other Visitors Say**. With both optional fields empty, the selected persona still writes a full review using listing details and recurring observations. First-person recommendations are welcome. Personal incidents, stars and dialogue require notes. Long targets 5–7 connected sentences and 90–150 words. Saved length preferences take priority. Review type changes the emphasis only where evidence supports it.
+The model is asked to keep visitor feedback in **What Other Visitors Say**. With both optional fields empty, the selected persona still writes a full review using listing details and recurring observations. First-person recommendations are welcome. Personal incidents and suggested stars require notes. Long targets 5–7 connected sentences and 90–150 words. Saved length preferences take priority. Review type changes the emphasis only where evidence supports it.
 
 ## Photos and video
 
@@ -34,7 +34,7 @@ This example uses the built-in ImageGen tool with the two [signboard prompts](si
 
 With **Vary the shot** enabled, the remaining slots use a wide layout, a close detail and a different medium view. Uploaded references and optional Maps references guide the facade and photos. The printed product strip has its own prompt. OpenAI-compatible providers that reject image edits fall back to text-only rendering. **Re-render Images** uses the editable scene setting without rewriting your review.
 
-Video prompts are composed locally. Shop advert uses the signboard as the opening frame. Google Flow uses your character tag and supplies a matching still prompt. Other tools use an anonymous visitor. Optional short dialogue comes from your notes in Flow and the generic Traveler mode. Use **Rebuild** to replace a manually edited prompt. The extension does not render video.
+Video prompts are composed locally. Shop advert uses the signboard as the opening frame. Google Flow uses your character tag and supplies a matching still prompt. Other tools use an anonymous visitor. Videos default to 12 seconds and remember shorter choices per tool. The Bangla speech toggle works without notes. Choose Traveler or Local Guide under Persona Style. Flow directs the character to speak. Other modes use a voiceover. Disable speech for ambient sound only. Use **Rebuild** to replace a manually edited prompt. The extension does not render video.
 
 ## Data and checks
 

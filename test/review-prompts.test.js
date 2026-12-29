@@ -116,3 +116,16 @@ test('Binodia Long uses the main length target and a personal voice without note
     assert.equal(finishDrafts({ variants: [{ review }] }, o, info)[0].review, lines.join(' '));
     assert.equal(ReviewPrompts.reviewText(review), review);
 });
+
+test('no notes still yields Bangla narration for an English review', () => {
+    const o = { ...options, userVibe: '', languageMode: 'en', personaStyle: 'Traveler', videoSeconds: 12 };
+    const info = { name: 'Binodia Family Park', category: 'Park' };
+    const prompt = user(info, o, { includeImagePrompt: false });
+    assert.match(prompt, /spoken_line.*conversational Bangla.*Traveler.*maximum 22/);
+    assert.match(system(o, info), /everyday English/);
+    const spokenLine = 'চলুন, পার্কের এই সবুজ পথটা ধরে একটু ঘুরে দেখি।';
+    const result = { variants: [{ review: 'A peaceful spot for a walk.' }], visual: { spokenLine } };
+    finishDrafts(result, o, info);
+    assert.equal(result.visual.spokenLine, spokenLine);
+    assert.match(user(info, { ...o, videoSeconds: 5 }, {}), /maximum 8/);
+});

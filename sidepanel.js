@@ -416,11 +416,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     function updateVideoSettingsVisibility() {
         const flow = videoTargetSelect.value === 'flow';
         flowCharacterGroup.classList.toggle('hidden', !flow);
-        const supportsLine = flow || (videoTargetSelect.value === 'generic' && personaStyleSelect.value === 'Traveler');
-        videoDialogueInput.closest('.field-group').classList.toggle('hidden', !supportsLine);
+        const voice = personaStyleSelect.value === 'Traveler' ? 'Traveler' : 'Local Guide';
         videoDialogueLabel.textContent = flow
-            ? `${normalizeCharacterTag(flowCharacterInput.value)} speaks a short line from your notes`
-            : 'Traveler persona speaks a short line from your notes';
+            ? `${normalizeCharacterTag(flowCharacterInput.value)} speaks Bangla on camera · ${voice}`
+            : `Bangla voiceover · ${voice}`;
     }
 
     // ---------- Image model field ----------
@@ -1883,6 +1882,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             duration: videoDurationSelect.value,
             videoAspect: videoAspectSelect.value,
             character: flowCharacterInput.value,
+            review: reviewOutput.value,
             dialogue: videoDialogueInput.checked
         };
     }
@@ -2767,6 +2767,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             personaStyle: personaStyleSelect.value,
             languageMode: languageModeSelect.value,
             reviewLength: lengthSelect.value,
+            videoSeconds: Number(videoDurationSelect.value),
             writingSample: writingSampleInput.value.trim(),
             userVibe: PlaceFacts.hasVisitNotes(userVibeInput.value) ? PlaceFacts.visitNotes(userVibeInput.value) : '',
             polish: polishLevelForValue(polishLevelInput.value),

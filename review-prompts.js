@@ -60,6 +60,8 @@
         const [tone, stars] = TONE[sentiment] || TONE.Positive;
         const business = P.businessOf(info);
         const publicPlace = P.isPublicPlace(info);
+        const seconds = Math.max(5, Math.min(12, Number(options.videoSeconds) || 12));
+        const speaker = options.personaStyle === 'Traveler' ? 'Traveler sharing a discovery' : 'Local Guide giving a useful tip';
         const long = reviewLength === 'long';
         const place = {
             name: clean(info.name),
@@ -90,7 +92,7 @@
             'Visual brief in English. Describe a signature feature and the physical setting from the evidence. No invented landmarks or printed text.',
             publicPlace ? 'Four distinct views of the place in order: wide establishing view, close texture, human-scale feature, reverse view. Use the natural surroundings and visitor perspective.'
                 : 'Three different shots in order: wide spatial context, close detail, then a different subject at working distance.',
-            userVibe ? 'spoken_line: one conversational phrase from my notes in the review language, 6 words max.' : 'Leave spoken_line empty.',
+            `For video only, spoken_line must be one complete sentence in conversational Bangla, in Bengali script regardless of review language. Speak like a ${speaker} to a friend. Mention a concrete detail supported by this place or the review. No invented visit or slogans. Aim for ${Math.floor(seconds * 1.5)} words, maximum ${(seconds - 1) * 2}.`,
             includeImagePrompt && 'image_prompt: one English scene description shared by the photo set, about 35 words. Describe place, surfaces and textures only. Leave subject, framing and lighting to the individual shots.',
             long && 'For review, return an array of 5–7 complete, punctuated sentences that read together as one paragraph. No numbering.',
             `Return JSON only: {"variants":[{"review":${long ? '[string, ...]' : 'string'},"rating":integer${includeImagePrompt ? ',"image_prompt":string' : ''}}],"insights":{"summary":string,"good":[string],"bad":[string]},"visual":{"signature":string,"setting":string,"shots":${publicPlace ? '[string,string,string,string]' : '[string,string,string]'},"spoken_line":string}}. Exactly ${count} variants.`
@@ -117,7 +119,7 @@
         // at a restaurant mislabelled as a grocery, or a diesel generator).
         const notesExplainTrade = personal && P.conflictsWithTrade(info, options.userVibe);
         const unsupportedTrade = text => !notesExplainTrade && P.conflictsWithTrade(info, text);
-        if (result.visual && (!personal || unsupportedTrade(result.visual.spokenLine))) {
+        if (result.visual && ((!personal && P.claimsVisit(result.visual.spokenLine)) || unsupportedTrade(result.visual.spokenLine))) {
             result.visual.spokenLine = '';
         }
         const seen = new Set();
