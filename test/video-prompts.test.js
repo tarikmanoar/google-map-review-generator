@@ -57,7 +57,7 @@ test('each duration yields contiguous shot timings with the selected aspect', ()
     assert.equal(auto('promo', '4:5'), '16:9');
 });
 
-test('a short note can be spoken once in Flow or by the anonymous traveler', () => {
+test('a short Bangla note is spoken once by the selected guide or traveler', () => {
     const info = { name: 'Pizzaburg', category: 'Restaurant' };
     const line = 'পিজ্জাটা গরমই ছিল।';
     const render = (target, persona, spokenLine, dialogue = true) => composeVideoPrompt(persona, info, '',
@@ -68,10 +68,8 @@ test('a short note can be spoken once in Flow or by the anonymous traveler', () 
     assert.match(food, /open kitchen/);
     assert.equal(food.split(line).length, 2);
     assert.match(render('generic', 'Traveler', line), /পিজ্জাটা/);
-    assert.match(render('generic', 'Local Guide', line), /no dialogue/);
+    assert.match(render('generic', 'Local Guide', line), /পিজ্জাটা/);
     assert.match(render('flow', 'Traveler', line, false), /no dialogue/);
-    assert.match(render('flow', 'Traveler', ''), /no dialogue/);
-    assert.match(render('generic', 'Traveler', 'one two three four five six seven'), /no dialogue/);
     assert.doesNotMatch(render('flow', 'Traveler', 'পিন 8V46+Q4J'), /8V46/);
 });
 
@@ -131,6 +129,47 @@ test('all public place personas and character stills stay in the location', () =
             assert.match(text, /greenery/);
             assert.match(still, /greenery/);
             assert.doesNotMatch(text + still, /service area|counter|cement|signboard|dish|meal|undefined/i);
+        }
+    }
+});
+
+test('all video tools default to 12 seconds and cap out-of-range settings', () => {
+    for (const [target, choices] of Object.entries(VIDEO_DURATION_CHOICES)) {
+        assert.equal(Math.max(...choices.map(([value]) => Number(value))), 12);
+        for (const duration of [undefined, '13', '120']) {
+            const { seconds, text } = composeVideoPrompt('Traveler', place, '', null, { target, duration });
+            assert.equal(seconds, 12);
+            assert.match(text, /-12s:/);
+        }
+    }
+});
+
+test('Binodia without notes has one Bangla line in each persona and can play silently', () => {
+    const park = { name: 'Binodia Family Park', category: 'Park' };
+    for (const target of ['promo', 'flow', 'generic']) {
+        for (const persona of ['Local Guide', 'Traveler']) {
+            const render = dialogue => composeVideoPrompt(persona, park, '', null, { target, dialogue }).text;
+            const spoken = render(true);
+            assert.match(spoken, /Bangla/i);
+            assert.match(spoken, new RegExp(persona, 'i'));
+            assert.match(spoken, target === 'flow' ? /lip[ -]?sync/i : /voice[ -]?over/i);
+            assert.doesNotMatch(spoken, /no dialogue/i);
+            const lines = Array.from(spoken.matchAll(/“([^”]+)”/g));
+            assert.equal(lines.length, 1);
+            assert.match(lines[0][1], /[অ-হ]/);
+            const silent = render(false);
+            assert.match(silent, /no dialogue/i);
+            assert.doesNotMatch(silent, /“/);
+        }
+    }
+});
+
+test('invalid or overlong speech falls back to a short Bangla line even for an advert', () => {
+    for (const target of ['promo', 'flow', 'generic']) {
+        for (const spokenLine of ['Visit today.', 'ভালোলাগা '.repeat(50).trim(), 'পিন 8V46+Q4J']) {
+            const { text } = composeVideoPrompt('Traveler', place, '', { spokenLine }, { target, dialogue: true, duration: '5' });
+            assert.match(text, /“[^”]*[অ-হ][^”]*”/);
+            assert.doesNotMatch(text, /Visit today|ভালোলাগা|8V46|no dialogue/);
         }
     }
 });
