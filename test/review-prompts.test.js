@@ -86,3 +86,12 @@ test('category keywords in the visitor’s notes still belong in their draft', (
         assert.equal(result.visual.spokenLine, review);
     }
 });
+
+test('an entirely wrong answer returns only editable notes with no rating or dialogue', () => {
+    const result = { variants: [{ review: 'এই পাম্পটা ভালো। পিনটা সেভ করে রাখুন।', rating: 5 }], visual: { spokenLine: 'ভালোই ছিল।' } };
+    assert.deepEqual(finishDrafts(result, options, shop), [
+        { review: options.userVibe, rating: null, imagePrompt: '', notesOnly: true }
+    ]);
+    assert.equal(result.visual.spokenLine, '');
+    assert.deepEqual(finishDrafts(result, {}, shop), []);
+});

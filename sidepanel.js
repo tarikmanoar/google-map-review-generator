@@ -2339,6 +2339,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         currentVariants = [{
             review: PlaceFacts.dropPlusCodeSentences(entry.review),
             rating: entry.rating || null,
+            overview: entry.overview,
             imagePrompt: PlaceFacts.stripPlusCodes(entry.imagePrompt)
         }];
         currentVisual = entry.visual ? { ...normalizeVisual(entry.visual), businessKey: entry.visual.businessKey } : null;
@@ -2513,6 +2514,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         const variant = currentVariants[index];
 
         reviewOutput.value = variant.review;
+        document.querySelector('label[for="reviewOutput"]').textContent = variant.notesOnly
+            ? 'Original notes · No usable draft'
+            : variant.overview ? `${variant.overview} overview` : 'Generated Review';
         promptOutput.value = variant.imagePrompt || '';
 
         if (variant.rating) {
@@ -2847,7 +2851,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             currentVariants = finishDrafts(result, options, place);
             if (!currentVariants.length) throw new Error('The model returned no grounded draft. Add a detail about your visit or try again.');
-            currentVisual = result.visual ? { ...result.visual, businessKey: requestedType } : null;
+            if (!options.userVibe) {
+                for (const variant of currentVariants) variant.overview = options.personaStyle;
+            }
+            const notesOnly = currentVariants[0].notesOnly;
+            currentVisual = result.visual && !notesOnly ? { ...result.visual, businessKey: requestedType } : null;
             if (enableImages) {
                 for (const variant of currentVariants) {
                     if (!variant.imagePrompt || PlaceFacts.conflictsWithTrade(place, variant.imagePrompt)) {
@@ -2879,21 +2887,26 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
             }
 
-            addToHistory({
-                at: Date.now(),
-                place: place.name,
-                review: currentVariants[0].review,
-                rating: currentVariants[0].rating,
-                imagePrompt: currentVariants[0].imagePrompt || '',
-                visual: currentVisual,
-                insights: currentInsights,
-                placeInfo: placeSnapshot(place)
-            });
+            if (notesOnly) {
+                reviewMeta.textContent = 'The generated text was unusable. Your notes are here for editing. Nothing was copied or added to history.';
+            } else {
+                addToHistory({
+                    at: Date.now(),
+                    place: place.name,
+                    review: currentVariants[0].review,
+                    rating: currentVariants[0].rating,
+                    overview: currentVariants[0].overview,
+                    imagePrompt: currentVariants[0].imagePrompt || '',
+                    visual: currentVisual,
+                    insights: currentInsights,
+                    placeInfo: placeSnapshot(place)
+                });
 
-            const copied = await copyToClipboard(currentVariants[0].review);
-            if (!copied) {
-                statusMessage.textContent = 'Review generated. Auto-copy is blocked by browser policy, use "Copy Review".';
-                statusMessage.classList.remove('hidden');
+                const copied = await copyToClipboard(currentVariants[0].review);
+                if (!copied) {
+                    statusMessage.textContent = 'Review generated. Auto-copy is blocked by browser policy, use "Copy Review".';
+                    statusMessage.classList.remove('hidden');
+                }
             }
 
             const promptText = currentVariants[activeVariantIndex].imagePrompt;

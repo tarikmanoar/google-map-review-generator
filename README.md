@@ -8,7 +8,7 @@ A Manifest V3 Chrome side panel for drafting a review from your own notes, check
 2. Open one place on Google Maps. Open the extension and configure Gemini, an OpenAI-compatible endpoint or the Copilot proxy. Copilot supports text and video prompts only.
 3. Check **Business Type**. A specific trade in the title wins. “Enterprise” defaults to building materials when the title gives no stronger clue. This is a guess. Correct it before generating.
 4. Add **Your Visit Notes**. A short phrase such as “দাম বেশি” counts. Empty quick-start labels do not. Select the review type and open **Advanced Review Settings** to choose a persona, language, length and up to three variants.
-5. Turn **Generate Images too** off for a text-only run. Click **Generate AI Review** or press Ctrl/Cmd+Enter. The first draft is copied automatically when permitted. Check the details before using a draft. The extension does not submit it.
+5. Turn **Generate Images too** off for a text-only run. Click **Generate AI Review** or press Ctrl/Cmd+Enter. The first usable draft is copied automatically when permitted. If all personal drafts are filtered out, the panel shows your original notes for editing and skips auto-copy and history. Check the details before using a draft. The extension does not submit it.
 
 ## Personalising the draft
 

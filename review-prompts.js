@@ -101,7 +101,7 @@
             result.visual.spokenLine = '';
         }
         const seen = new Set();
-        return result.variants.map(v => {
+        const drafts = result.variants.map(v => {
             const review = cleanDraft(v.review, personal, unsupportedTrade);
             return { ...v, review, rating: personal ? v.rating : null, imagePrompt: clean(v.imagePrompt) };
         }).filter(v => {
@@ -109,6 +109,12 @@
             seen.add(v.review);
             return true;
         });
+        if (drafts.length || !personal) return drafts;
+
+        // If an entire response is about the wrong trade, keep the input
+        // editable. Never auto-copy it or treat it as a rated model draft.
+        if (result.visual) result.visual.spokenLine = '';
+        return [{ review: P.visitNotes(options.userVibe), rating: null, imagePrompt: '', notesOnly: true }];
     }
 
     root.ReviewPrompts = { buildReviewSystemPrompt, buildReviewUserPrompt, clampVariantCount, finishDrafts };
