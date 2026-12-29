@@ -1821,7 +1821,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const model = ((options.textModel || '').trim() || GEMINI_DEFAULT_MODEL).replace(/^models\//, '');
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
         const includeImagePrompt = options.enableImages;
-        const systemPrompt = buildReviewSystemPrompt(options);
+        const systemPrompt = buildReviewSystemPrompt(options, placeInfo);
         const userPrompt = buildReviewUserPrompt(placeInfo, options, { includeImagePrompt });
 
         const payload = {
@@ -1990,7 +1990,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // unknown field on the Copilot proxy could fail as a 5xx, which is retried
     // rather than shed, and the prompt already pins the output to JSON.
     function buildChatPayload(model, temperature, placeInfo, options, { jsonMode = true } = {}) {
-        const systemPrompt = buildReviewSystemPrompt(options) +
+        const systemPrompt = buildReviewSystemPrompt(options, placeInfo) +
             '\n\nReply ONLY with a single valid JSON object. No prose before or after, no markdown code fences. Start with "{" and end with "}".';
         const userPrompt = buildReviewUserPrompt(placeInfo, options, { includeImagePrompt: options.enableImages });
 
@@ -2540,6 +2540,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         const words = variant.review.trim().split(/\s+/).filter(Boolean).length;
+        reviewOutput.style.minHeight = words >= 60 ? '250px' : '';
         reviewMeta.textContent = `${words} word${words === 1 ? '' : 's'} · ${variant.review.length} characters`;
 
         Array.from(variantTabs.children).forEach((tab, i) => {

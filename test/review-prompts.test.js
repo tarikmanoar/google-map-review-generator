@@ -100,7 +100,10 @@ test('Binodia Long uses the main length target and a personal voice without note
     const info = { name: 'Binodia Family Park', address: 'বিনোদিয়া ফ্যামিলি পার্ক Highway, Jashore 7400',
         category: 'Park', ratingValue: 4.3, reviewCount: 1249, topics: ['picnic (23)'], reviews: ['শান্ত পরিবেশ', 'ছোট লেক'] };
     const o = { ...options, sentiment: 'Positive', userVibe: '', writingSample: '', reviewLength: 'long', variantCount: 1 };
-    const prompt = system(o) + user(info, o, { includeImagePrompt: false });
+    const prompt = system(o, info) + user(info, o, { includeImagePrompt: false });
+    assert.match(prompt, /Write in Bangla/);
+    assert.match(prompt, /atmosphere/);
+    assert.doesNotMatch(prompt, /collection works/);
     assert.match(prompt, /90–150 words/);
     assert.match(prompt, /5–7 complete/);
     assert.match(prompt, /first person for judgement/);

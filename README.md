@@ -6,8 +6,8 @@ A Manifest V3 Chrome side panel for drafting a review from your own notes, check
 
 1. In `chrome://extensions`, enable Developer mode and choose **Load unpacked**. Select the repository root containing `manifest.json`. If already loaded, click **Reload** and reopen the panel.
 2. Open one place on Google Maps. Open the extension and configure Gemini, an OpenAI-compatible endpoint or the Copilot proxy. Copilot supports text and video prompts only.
-3. Check **Business Type**. A specific trade in the title wins. “Enterprise” defaults to building materials when the title gives no stronger clue. This is a guess. Correct it before generating.
-4. Add **Your Visit Notes**. A short phrase such as “দাম বেশি” counts. Empty quick-start labels do not. Select the review type and open **Advanced Review Settings** to choose a persona, language, length and up to three variants.
+3. Check the automatically detected **Place Type**. A specific trade in the title wins. “Enterprise” defaults to building materials when the title gives no stronger clue. This is a guess. Correct it before generating.
+4. Optionally add **Your Visit Notes**. A short phrase such as “দাম বেশি” counts. Empty quick-start labels do not. Select the review type and open **Advanced Review Settings** to choose a persona, language, length and up to three variants.
 5. Turn **Generate Images too** off for a text-only run. Click **Generate AI Review** or press Ctrl/Cmd+Enter. The first usable draft is copied automatically when permitted. If all personal drafts are filtered out, the panel shows your original notes for editing and skips auto-copy and history. Check the details before using a draft. The extension does not submit it.
 
 ## Personalising the draft
@@ -22,11 +22,11 @@ a sample Local Guide draft could read
 
 > এখান থেকে ১০ বস্তা সিমেন্ট কিনছি। দামটা ঠিকই ছিল, তবে মালটা হাতে পাইছি একদিন দেরিতে।
 
-The model is asked to keep visitor feedback in **What Other Visitors Say**. Without notes you get a factual overview from the selected perspective, without personal stars or dialogue. A summary may mention an attributed visitor observation. Review type changes the emphasis only where evidence supports it.
+The model is asked to keep visitor feedback in **What Other Visitors Say**. With both optional fields empty, the selected persona still writes a full review using listing details and recurring observations. First-person recommendations are welcome. Personal incidents, stars and dialogue require notes. Long targets 5–7 connected sentences and 90–150 words. Saved length preferences take priority. Review type changes the emphasis only where evidence supports it.
 
 ## Photos and video
 
-**Image Generation Settings** controls one to four outputs. The first is a storefront mockup with a mounted sign by default. It takes **two image requests**, one for the product artwork and one for the facade. The extension draws the name, optional area and AI demo label locally. **Flat design** takes one request. Check the area and illustrated goods before rendering. Leave an unknown area blank.
+**Image Generation Settings** controls one to four outputs. Parks, landmarks, places of worship, educational institutions and transit locations start with a location photo and use a scenic video in the first video mode. For shops, the first image is a storefront mockup with a mounted sign by default. It takes **two image requests**, one for the product artwork and one for the facade. The extension draws the name, optional area and AI demo label locally. **Flat design** takes one request. Check the area and illustrated goods before rendering. Leave an unknown area blank.
 
 ![AI storefront demo with a Bengali area line and illustrated building materials](docs/shopfront-demo.webp)
 
