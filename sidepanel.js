@@ -683,7 +683,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     signItemsInput.addEventListener('input', () => {
         if (!currentPlaceInfo) return;
-        currentPlaceInfo.signItems = signItemsInput.value.trim();
+        currentPlaceInfo.signItems = PlaceFacts.stripPlusCodes(signItemsInput.value);
         refreshVideoPrompt();
     });
 
@@ -927,15 +927,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             // --- address ---
             let address = '';
-            const addressBtn = detailPane.querySelector('button[data-tooltip="Copy address"], button[data-item-id="address"]')
-                || Array.from(detailPane.querySelectorAll('button')).find(b => (b.getAttribute('aria-label') || '').includes('Address:'));
+            const addressLabel = /^(?:address|ঠিকানা)\s*[:ঃ]\s*/i;
+            const addressBtn = detailPane.querySelector('button[data-item-id="address"], button[data-tooltip="Copy address"]')
+                || Array.from(detailPane.querySelectorAll('button')).find(b => addressLabel.test(b.getAttribute('aria-label') || ''));
             if (addressBtn) {
-                const label = addressBtn.getAttribute('aria-label') || '';
-                address = label.includes('Address:')
-                    ? clean(label.split('Address:')[1])
-                    : clean(addressBtn.innerText);
+                const label = clean(addressBtn.getAttribute('aria-label') || '');
+                address = addressLabel.test(label) ? label.replace(addressLabel, '')
+                    : firstText(addressBtn, ['.Io6YTe', '.fontBodyMedium']) || clean(addressBtn.innerText);
             }
-            if (!address) address = firstText(detailPane, ['.fontBodyMedium.mgr77e', '.Io6YTe', '.W4Eejd']);
+            // Generic detail rows also contain phone numbers, hours and websites.
+            // Leave the area blank if Maps did not identify an address.
             if (!address) { address = 'Address not found'; missing.push('address'); }
 
             // --- rating and review count ---
@@ -1109,27 +1110,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         data.missing = (Array.isArray(data.missing) ? data.missing : []).concat('address');
     }
 
-    // The type picked in the place card wins; otherwise the shop's name decides.
-    function businessOf(info) {
-        const resolved = PlaceFacts.resolveBusiness(info);
-        const picked = info && PlaceFacts.businessType(info.businessKey);
-        return picked ? { ...resolved, type: picked, source: 'you', conflict: false } : resolved;
-    }
-
-    function businessLabel(business) {
-        // With no known trade, the Maps category is still better than "Shop".
-        return business.type === PlaceFacts.GENERAL && business.category ? business.category : business.type.label;
-    }
-
-    function signLocationOf(info) {
-        if (!info) return '';
-        if (typeof info.signLocation === 'string') return info.signLocation;
-        return info.address && info.address !== 'Address not found' ? PlaceFacts.areaOf(info.address) : '';
-    }
-
-    function signItemsOf(info) {
-        return info && typeof info.signItems === 'string' ? info.signItems : businessOf(info).type.items;
-    }
+    const { businessOf, businessLabel, signLocationOf, signItemsOf } = PlaceFacts;
 
     function renderBusinessType(info) {
         const business = businessOf(info);

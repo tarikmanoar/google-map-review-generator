@@ -6,8 +6,8 @@
 // Everything here is pure, so it can be tested with `node --test`.
 (function (root) {
     // ---------- Location ----------
-    // Open Location Code: 4-8 characters, "+", 2-3 more, from a fixed alphabet.
-    const PLUS_CODE = /(?<![A-Za-z0-9+])[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,3}(?![A-Za-z0-9+])/gi;
+    // Open Location Code: short or full prefix, "+", 2-7 more, from a fixed alphabet.
+    const PLUS_CODE = /(?<![A-Za-z0-9+])(?:[23456789CFGHJMPQRVWX]{2}){1,4}\+[23456789CFGHJMPQRVWX]{2,7}(?![A-Za-z0-9+])/gi;
     const COUNTRY = /^(bangladesh|বাংলাদেশ)$/i;
 
     // All-digit matches ("2345+23") are ordinary numbers far more often.
@@ -83,7 +83,7 @@
         { key: 'bakery', label: 'Sweets and bakery shop', items: 'rosogolla, sandesh, yoghurt in clay pots, bread and biscuits', colour: '#9c3b00',
             match: /\b(bakery|sweets?|confectionery|cakes?|mishti)\b|বেকারি|মিষ্টান্ন|মিষ্টি|কনফেকশনারি/i },
         { key: 'restaurant', label: 'Restaurant', items: 'a plate of biryani, grilled kebabs, naan, a bowl of curry', colour: '#8c1c13',
-            match: /\b(restaurants?|caf[eé]|coffee|kitchen|biryani|biriyani|pizza|burger|food|diner|kabab|kebab)\b|রেস্টুরেন্ট|রেস্তোরাঁ|রেস্তোরা|বিরিয়ানি|ক্যাফে|কফি|কাবাব/i },
+            match: /\b(restaurants?|caf[eé]|coffee|kitchen|biryani|biriyani|pizzaburg|pizza|burger|food|diner|kabab|kebab)\b|রেস্টুরেন্ট|রেস্তোরাঁ|রেস্তোরা|বিরিয়ানি|ক্যাফে|কফি|কাবাব/i },
         { key: 'agro', label: 'Seed and fertiliser shop', items: 'sacks of fertiliser, seed packets, young green plants, a hand sprayer', colour: '#33691e',
             match: /\b(agro|seeds?|fertili[sz]ers?|pesticides?|krishi)\b|কৃষি|বীজ|সার ঘর|কীটনাশক/i },
         { key: 'fashion', label: 'Clothing shop', items: 'folded saris, panjabis, shirts on hangers, rolls of cloth', colour: '#7a1550',
@@ -97,7 +97,7 @@
         { key: 'salon', label: 'Salon', items: 'scissors, combs, a hair dryer, a salon chair', colour: '#6a1b4d',
             match: /\b(salon|saloon|parlou?r|barber|beauty)\b|সেলুন|পার্লার/i },
         { key: 'auto', label: 'Motor parts and repair shop', items: 'tyres, engine oil bottles, spanners, a motorcycle chain', colour: '#263238',
-            match: /\b(motors?|auto ?(parts|mobiles?)?|tyres?|tires?|garage|bike|motorcycles?|car repair|servicing)\b|মোটরস|গ্যারেজ|টায়ার|মোটরসাইকেল/i },
+            match: /\b(motors?|auto ?(parts|mobiles?)?|tyres?|tires?|garage|bike|scooters?|motorcycles?|car repair|servicing)\b|মোটরস|গ্যারেজ|টায়ার|মোটরসাইকেল|স্কুটার/i },
         { key: 'fuel', label: 'Fuel station', items: 'a fuel dispenser with its nozzle, a fuel drop icon, a car and a motorcycle', colour: '#14532d',
             match: /\b(filling|petrol|petroleum|fuel|gas station|cng|lpg)\b|ফিলিং|পেট্রোল|পেট্রল|গ্যাস স্টেশন|সিএনজি|তেল পাম্প/i },
         { key: 'grocery', label: 'Grocery shop', items: 'sacks of rice, sacks of paddy, bowls of lentils, bottles of cooking oil, spices', colour: '#1b5e20',
@@ -154,6 +154,28 @@
         return { type, source, category, conflict };
     }
 
+    // The type picked in the place card wins; otherwise the shop's name decides.
+    function businessOf(info) {
+        const resolved = resolveBusiness(info);
+        const picked = info && businessType(info.businessKey);
+        return picked ? { ...resolved, type: picked, source: 'you', conflict: false } : resolved;
+    }
+
+    function businessLabel(business) {
+        // With no known trade, the Maps category is still better than "Shop".
+        return business.type === GENERAL && business.source === 'category' && business.category ? business.category : business.type.label;
+    }
+
+    function signLocationOf(info) {
+        if (!info) return '';
+        if (typeof info.signLocation === 'string') return stripPlusCodes(info.signLocation);
+        return info.address && info.address !== 'Address not found' ? areaOf(info.address) : '';
+    }
+
+    function signItemsOf(info) {
+        return info && typeof info.signItems === 'string' ? stripPlusCodes(info.signItems) : businessOf(info).type.items;
+    }
+
     // ---------- Visit notes ----------
     // The quick-start buttons drop these openers into the notes box. An opener
     // nobody finished is a form label, not something the visitor said.
@@ -164,7 +186,6 @@
         { button: '+ Liked', text: 'ভালো লেগেছে: ' },
         { button: '+ Didn\'t like', text: 'খারাপ লেগেছে: ' }
     ];
-    const MIN_NOTE_WORDS = 3;
 
     function visitNotes(raw) {
         const starters = NOTE_STARTERS.map(s => s.text.trim());
@@ -181,13 +202,13 @@
             const starter = starters.find(s => line.startsWith(s));
             return starter ? line.slice(starter.length) : line;
         }).join(' ');
-        return said.split(/\s+/).filter(word => /[\p{L}\p{N}]/u.test(word)).length >= MIN_NOTE_WORDS;
+        return /[\p{L}\p{N}]/u.test(said);
     }
 
     // First-person visit talk. An overview is written without any account of a
     // visit, so finding this in one means the model made the visit up.
-    const VISIT_CLAIM_BN = new RegExp('(?<![\\p{L}\\p{M}])(?:আমি|আমার|গিয়েছিলাম|গেছিলাম|গেলাম|কিনেছি|কিনেছিলাম|কিনলাম|কিনছি|খেয়েছি|খেয়েছিলাম|খেলাম|নিয়েছি|নিয়েছিলাম|নিলাম|পেয়েছি|পেলাম)(?![\\p{L}\\p{M}])'.normalize('NFC'), 'u');
-    const VISIT_CLAIM_EN = /\b(I|I['’](ve|m|d)|[Mm]y|[Ww]e)\b/;
+    const VISIT_CLAIM_BN = new RegExp('(?<![\\p{L}\\p{M}])(?:আমি|আমরা|আমার|আমাদের|গেছি|গেছিলাম|গিয়েছি|গিয়েছিলাম|গেলাম|কিনেছি|কিনেছিলাম|কিনলাম|কিনছি|খেয়েছি|খেয়েছিলাম|খেলাম|নিয়েছি|নিয়েছিলাম|নিলাম|পেয়েছি|পেলাম|পাইছি|নিছি|খাইছি|কিনছিলাম|করেছি|করলাম|করছি|দেখেছি|দেখলাম|আবার যাব)(?![\\p{L}\\p{M}])'.normalize('NFC'), 'u');
+    const VISIT_CLAIM_EN = /\b(i|my|we|our)\b/i;
 
     function claimsVisit(text) {
         const value = norm(text);
@@ -197,6 +218,6 @@
     root.PlaceFacts = {
         BUSINESS_TYPES, GENERAL, NOTE_STARTERS,
         stripPlusCodes, hasPlusCode, dropPlusCodeSentences, areaOf,
-        businessType, resolveBusiness, visitNotes, hasVisitNotes, claimsVisit
+        businessType, resolveBusiness, businessOf, businessLabel, signLocationOf, signItemsOf, visitNotes, hasVisitNotes, claimsVisit
     };
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -59,7 +59,10 @@ test('a sentence built around a Plus Code is dropped whole', () => {
 
 test('unfinished note starters do not count as notes', () => {
     assert.equal(P.hasVisitNotes(''), false);
-    assert.equal(P.hasVisitNotes('ভালো'), false);
+    assert.equal(P.hasVisitNotes('ভালো'), true);
+    assert.equal(P.hasVisitNotes('দাম বেশি'), true);
+    assert.equal(P.hasVisitNotes('দাম: ৫৫০'), true);
+    assert.equal(P.hasVisitNotes('8V46+Q4J'), false);
     assert.equal(P.hasVisitNotes(P.NOTE_STARTERS.map(s => s.text).join('\n')), false);
     assert.equal(P.hasVisitNotes('কী কিনেছি: \nদাম: ৫৫০ টাকা বস্তা'), true);
     assert.equal(P.visitNotes('কী কিনেছি: \nদাম: ৫৫০ টাকা বস্তা'), 'দাম: ৫৫০ টাকা বস্তা');
@@ -78,4 +81,15 @@ test('an overview that claims a visit is caught', () => {
     assert.equal(P.claimsVisit('We ordered ten bags.'), true);
     assert.equal(P.claimsVisit('অনেকে বলে দাম ঠিক আছে, তবে ডেলিভারি দেরি হয়।'), false);
     assert.equal(P.claimsVisit('Visitors mention fair prices and slow delivery. IT is not sold here.'), false);
+});
+
+test('short and full Plus Codes stay out of corrected fields', () => {
+    const info = { name: 'Bappy Enterprise', category: 'Gas station', signLocation: '8V46+Q4J, বাজার', signItems: 'V5+F8, রড' };
+    assert.equal(P.signLocationOf(info), 'বাজার');
+    assert.equal(P.signItemsOf(info), 'রড');
+    assert.equal(P.areaOf('7MJ48V46+Q4JX, Dhaka 1216'), 'Dhaka');
+    assert.equal(P.signLocationOf({ address: 'Address not found' }), '');
+    assert.equal(P.businessLabel(P.businessOf({ ...info, businessKey: 'general' })), 'Shop');
+    assert.equal(P.businessOf({ ...info, businessKey: 'fuel' }).type.key, 'fuel');
+    assert.equal(typeOf('PizzaBurg', 'Store').type.key, 'restaurant');
 });
