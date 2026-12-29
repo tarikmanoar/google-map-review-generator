@@ -50,3 +50,27 @@ test('grounded photos include a search name without printing it', () => {
     assert.match(text, /PizzaBurg/);
     assert.match(text, /Do not print/);
 });
+
+test('Binodia Family Park starts with the park itself and has four distinct scenes', () => {
+    const info = { name: 'Binodia Family Park', category: 'Park', address: '8V46+Q4J, Jashore 7400', signItems: 'cement bags' };
+    const shots = ['shaded walking route', 'leaf texture', 'lake edge', 'path seen from the water'];
+    const list = shots.map((shot, i) => {
+        const text = prompt('Green canopy over a path', { shots, varyImages: false }, i, info);
+        assert.ok(text.includes(shot));
+        assert.match(text, /Binodia Family Park/);
+        assert.match(text, /Jashore/);
+        assert.doesNotMatch(text, /8V46|7400|shop|cement|signboard|undefined/i);
+        return text;
+    });
+    assert.match(list[0], /establishing/);
+    assert.match(list[3], /Reverse/);
+});
+
+test('public places have four fallback photo subjects without a model brief', () => {
+    for (const businessKey of ['park', 'attraction', 'education', 'worship', 'transit']) {
+        const photos = [0, 1, 2, 3].map(i => prompt('', {}, i, { businessKey }));
+        const subjects = photos.map(text => text.match(/Subject: ([^.]+)/)[1]);
+        assert.equal(new Set(subjects).size, 4);
+        assert.doesNotMatch(photos.join(' '), /undefined|counter|shop|signboard/i);
+    }
+});
